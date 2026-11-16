@@ -81,19 +81,39 @@ export function weeklyDistance(runs: RunRecord[]) {
   return runs.filter((run) => new Date(run.date) >= start).reduce((sum, run) => sum + run.distance, 0)
 }
 
+const visibilities: readonly RunRecord['visibility'][] = ['friends', 'public', 'private']
+
+const isNonNegativeNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0
+
+/** 保存的資料來自 localStorage / Firestore，不可信任；必要欄位缺漏或型別錯誤的紀錄一律排除（AC-10-6）。 */
+function normalizeRun(run: unknown): RunRecord | null {
+  if (typeof run !== 'object' || run === null) return null
+  const candidate = run as Record<string, unknown>
+  if (typeof candidate.id !== 'string' || candidate.id === '') return null
+  if (typeof candidate.date !== 'string' || Number.isNaN(Date.parse(candidate.date))) return null
+  if (!isNonNegativeNumber(candidate.distance) || !isNonNegativeNumber(candidate.duration)) return null
+  return {
+    ...(candidate as unknown as RunRecord),
+    pace: typeof candidate.pace === 'string' ? candidate.pace : '--',
+    route: Array.isArray(candidate.route) ? candidate.route as RunRecord['route'] : [],
+    mood: typeof candidate.mood === 'string' ? candidate.mood : '',
+    note: typeof candidate.note === 'string' ? candidate.note : '',
+    visibility: visibilities.includes(candidate.visibility as RunRecord['visibility'])
+      ? candidate.visibility as RunRecord['visibility']
+      : 'friends',
+  }
+}
+
 export function normalizeAppData(data: PersistedAppData): AppData {
   const initial = createInitialData()
   return {
     ...initial,
     ...data,
     profile: { ...initial.profile, ...data.profile },
-    runs: Array.isArray(data.runs) ? data.runs.map((run) => ({
-      ...run,
-      route: run.route ?? [],
-      mood: run.mood ?? '',
-      note: run.note ?? '',
-      visibility: run.visibility ?? 'friends',
-    })) : initial.runs,
+    runs: Array.isArray(data.runs)
+      ? data.runs.map(normalizeRun).filter((run): run is RunRecord => run !== null)
+      : initial.runs,
     feed: Array.isArray(data.feed) ? data.feed : initial.feed,
     challenges: Array.isArray(data.challenges) ? data.challenges : initial.challenges,
     friends: Array.isArray(data.friends) ? data.friends : initial.friends,

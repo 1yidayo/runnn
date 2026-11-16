@@ -23,7 +23,13 @@ const today = new Date()
 const formatDate = (date: Date) => new Intl.DateTimeFormat('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' }).format(date)
 const formatDistance = (km: number) => `${km.toFixed(2)} km`
 const formatDuration = (seconds: number) => `${Math.floor(seconds / 3600).toString().padStart(2, '0')}:${Math.floor(seconds / 60 % 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
-const paceFor = (km: number, seconds: number) => km > 0 ? `${Math.floor(seconds / 60 / km)}'${Math.floor(seconds / km % 60).toString().padStart(2, '0')}"` : '--'
+// 配速以「畫面／紀錄上顯示的距離（0.01 km）」計算，確保距離、時間、配速三者一致（AC-08-1、AC-10-1）。
+const paceFor = (km: number, seconds: number) => {
+  const shownKm = Math.round(km * 100) / 100
+  if (shownKm <= 0) return '--'
+  const secondsPerKm = Math.round(seconds / shownKm)
+  return `${Math.floor(secondsPerKm / 60)}'${(secondsPerKm % 60).toString().padStart(2, '0')}"`
+}
 const haversine = (a: [number, number], b: [number, number]) => {
   const radians = (value: number) => value * Math.PI / 180
   const dLat = radians(b[0] - a[0])
@@ -37,7 +43,9 @@ function App() {
     try {
       const saved = localStorage.getItem('runnn-data')
       return saved ? normalizeAppData(JSON.parse(saved) as Partial<AppData>) : createInitialData()
-    } catch {
+    } catch (error) {
+      // AC-10-5：資料損毀時改用預設資料，但不可靜默吞掉錯誤。
+      console.warn('本機資料讀取失敗，已改用預設資料', error)
       return createInitialData()
     }
   })
@@ -61,6 +69,7 @@ function App() {
   const [challengeName, setChallengeName] = useState('')
   const [year, setYear] = useState(today.getFullYear())
   const [gpsMessage, setGpsMessage] = useState('')
+  const [runNotice, setRunNotice] = useState('')
   const timer = useRef<number | null>(null)
   const gpsWatch = useRef<number | null>(null)
   const previousPosition = useRef<[number, number] | null>(null)
@@ -93,8 +102,12 @@ function App() {
     if (navigator.geolocation) {
       gpsWatch.current = navigator.geolocation.watchPosition((position) => {
         const point: [number, number] = [position.coords.latitude, position.coords.longitude]
-        if (previousPosition.current) {
-          setDistance((value) => value + haversine(previousPosition.current!, point))
+        // 先算出這一步的距離再交給 updater；updater 是延遲執行的，
+        // 若在 updater 內讀 previousPosition.current，會讀到已被下一行覆寫的 point，距離永遠是 0（AC-08-1）。
+        const previous = previousPosition.current
+        if (previous) {
+          const step = haversine(previous, point)
+          setDistance((value) => value + step)
         }
         previousPosition.current = point
         setRoutePoints((points) => [...points, point])
@@ -131,6 +144,7 @@ function App() {
     setRoutePoints([])
     previousPosition.current = null
     setGpsMessage(navigator.geolocation ? '' : '此瀏覽器不支援 GPS 定位，仍可使用計時功能。')
+    setRunNotice('')
     setRunState('running')
     setTab('run')
   }
@@ -147,6 +161,15 @@ function App() {
 
   const finishRun = () => {
     stopTracking()
+    if (elapsed <= 0) {
+      // AC-10-2：0 秒的跑步視為誤觸，不建立紀錄。
+      setRunState('idle')
+      setDistance(0)
+      setRoutePoints([])
+      setGpsMessage('')
+      setRunNotice('跑步時間太短，未儲存紀錄。')
+      return
+    }
     const record: RunRecord = {
       id: crypto.randomUUID(),
       date: new Date().toISOString(),
@@ -173,6 +196,8 @@ function App() {
     setTab('history')
   }
 
+  // AC-13-1：紀錄一律依日期由新到舊顯示，不依賴保存順序。
+  const runsByDate = useMemo(() => [...data.runs].sort((a, b) => Date.parse(b.date) - Date.parse(a.date)), [data.runs])
   const totalDistance = data.runs.reduce((sum, run) => sum + run.distance, 0)
   const totalDuration = data.runs.reduce((sum, run) => sum + run.duration, 0)
   const thisWeek = weeklyDistance(data.runs)
@@ -207,7 +232,9 @@ function App() {
         window.alert('年度成果已複製，可以分享給好友了！')
       }
     } catch (error) {
-      if (error instanceof Error && error.name !== 'AbortError') window.alert('分享失敗，請稍後再試。')
+      // AC-17-3：使用者取消（AbortError）不提示；AC-17-4：其他任何失敗（包含非 Error 的拒絕值）都要提示。
+      const cancelled = typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError'
+      if (!cancelled) window.alert('分享失敗，請稍後再試。')
     }
   }
 
@@ -324,7 +351,7 @@ function App() {
               <div className="dashboard-grid lower-grid">
                 <section className="panel recent-panel">
                   <div className="panel-heading"><div><p className="section-kicker">RECENT RUNS</p><h2>最近跑步</h2></div><button className="link-button" onClick={() => setTab('history')}>全部紀錄 <ArrowRight size={14} /></button></div>
-                  {data.runs.slice(0, 3).map((run) => <RunRow key={run.id} run={run} onClick={() => { setSelectedRun(run.id); setTab('history') }} />)}
+                  {runsByDate.slice(0, 3).map((run) => <RunRow key={run.id} run={run} onClick={() => { setSelectedRun(run.id); setTab('history') }} />)}
                   {data.runs.length === 0 && <EmptyState text="完成第一次跑步後，紀錄會出現在這裡。" />}
                 </section>
                 <section className="panel community-panel">
@@ -335,10 +362,10 @@ function App() {
             </>
           )}
 
-          {tab === 'run' && <RunPage runState={runState} elapsed={elapsed} distance={distance} gpsMessage={gpsMessage} routePoints={routePoints} onStart={startRun} onPause={pauseRun} onResume={resumeRun} onFinish={finishRun} />}
+          {tab === 'run' && <RunPage runState={runState} elapsed={elapsed} distance={distance} gpsMessage={gpsMessage} runNotice={runNotice} routePoints={routePoints} onStart={startRun} onPause={pauseRun} onResume={resumeRun} onFinish={finishRun} />}
           {tab === 'training' && <TrainingPage goal={trainingGoal} setGoal={setTrainingGoal} level={trainingLevel} setLevel={setTrainingLevel} days={daysPerWeek} setDays={setDaysPerWeek} generated={generated} onGenerate={() => setGenerated(true)} onFeedback={(fatigue) => { setGenerated(true); setSyncMessage(`已依疲勞程度（${fatigue}/5）調整課表`) }} />}
-          {tab === 'history' && <HistoryPage runs={data.runs} selectedRun={selectedRun} onSelect={setSelectedRun} onJournal={(run) => { setJournalRun(run.id); setJournalDraft({ mood: run.mood || '充滿活力', note: run.note || '' }) }} onDelete={(id) => { saveData({ ...data, runs: data.runs.filter((run) => run.id !== id) }); setSelectedRun(null) }} onVisibility={(id, visibility) => saveData({ ...data, runs: data.runs.map((run) => run.id === id ? { ...run, visibility } : run) })} onShare={shareRun} />}
-          {tab === 'community' && <CommunityPage data={data} updatePost={updatePost} commentDraft={commentDraft} setCommentDraft={setCommentDraft} onComment={(post, text) => { updatePost(post.id, { comments: [...post.comments, { author: data.profile.name, text }] }); setCommentDraft({ ...commentDraft, [post.id]: '' }) }} onNewChallenge={() => setNewChallenge(true)} onJoin={(id) => saveData({ ...data, challenges: data.challenges.map((challenge) => challenge.id === id ? { ...challenge, joined: !challenge.joined } : challenge) })} onRequestFriend={(name) => saveData({ ...data, outgoingRequests: [...data.outgoingRequests, name] })} onAcceptFriend={(name) => saveData({ ...data, incomingRequests: data.incomingRequests.filter((friend) => friend !== name), friends: [...data.friends, name] })} />}
+          {tab === 'history' && <HistoryPage runs={runsByDate}selectedRun={selectedRun} onSelect={setSelectedRun} onJournal={(run) => { setJournalRun(run.id); setJournalDraft({ mood: run.mood || '充滿活力', note: run.note || '' }) }} onDelete={(id) => { saveData({ ...data, runs: data.runs.filter((run) => run.id !== id) }); setSelectedRun(null) }} onVisibility={(id, visibility) => saveData({ ...data, runs: data.runs.map((run) => run.id === id ? { ...run, visibility } : run) })} onShare={shareRun} />}
+          {tab === 'community' && <CommunityPage data={data} updatePost={updatePost} commentDraft={commentDraft} setCommentDraft={setCommentDraft} onComment={(post, text) => { updatePost(post.id, { comments: [...post.comments, { author: data.profile.name, text }] }); setCommentDraft({ ...commentDraft, [post.id]: '' }) }} onNewChallenge={() => setNewChallenge(true)} onJoin={(id) => saveData({ ...data, challenges: data.challenges.map((challenge) => challenge.id === id ? { ...challenge, joined: !challenge.joined } : challenge) })} onRequestFriend={(name) => saveData({ ...data, outgoingRequests: [...data.outgoingRequests, name] })} onAcceptFriend={(name) => saveData({ ...data, incomingRequests: data.incomingRequests.filter((friend) => friend !== name), friends: data.friends.includes(name) ? data.friends : [...data.friends, name] })} />}
           {tab === 'stats' && <StatsPage runs={data.runs} year={year} setYear={setYear} onShare={shareYear} totalDistance={totalDistance} />}
           {tab === 'profile' && <ProfilePage data={data} onSave={saveData} totalDistance={totalDistance} totalDuration={totalDuration} />}
         </div>
@@ -367,7 +394,7 @@ function FeedItem({ post, onLike, compact = false, commentDraft = '', onDraft, o
   return <article className={`feed-item ${compact ? 'feed-compact' : ''}`}><span className={`avatar ${post.avatarColor}`}>{post.avatar}</span><div className="feed-content"><div className="feed-meta"><div><strong>{post.author}</strong><span>{post.time}</span></div><button className="icon-button subtle" aria-label="更多動態選項"><MoreHorizontal size={18} /></button></div><p className="feed-copy">{post.message}</p><div className="feed-run-card"><div className="feed-run-graphic"><span className="route-line" /></div><div className="feed-run-details"><strong>{post.distance} <small>km</small></strong><span>{post.duration} · 配速 {post.pace}</span></div><Route size={16} className="feed-route-symbol" /></div><div className="feed-actions"><button className={post.liked ? 'liked' : ''} onClick={onLike}><Heart size={16} fill={post.liked ? 'currentColor' : 'none'} />{post.likes} 個讚</button><button><MessageCircle size={16} />{post.comments.length} 則留言</button><button className="share-action"><Share2 size={15} />分享</button></div>{!compact && post.comments.map((comment, index) => <div className="comment-row" key={`${post.id}-${index}`}><strong>{comment.author}</strong><span>{comment.text}</span></div>)}{!compact && onComment && onDraft && <form className="comment-form" onSubmit={(event) => { event.preventDefault(); if (commentDraft.trim()) onComment(post, commentDraft.trim()) }}><input aria-label="留言內容" placeholder="寫下鼓勵的話⋯⋯" value={commentDraft} onChange={(event) => onDraft(event.target.value)} /><button aria-label="送出留言"><Send size={16} /></button></form>}</div></article>
 }
 
-function RunPage({ runState, elapsed, distance, gpsMessage, routePoints, onStart, onPause, onResume, onFinish }: { runState: 'idle' | 'running' | 'paused'; elapsed: number; distance: number; gpsMessage: string; routePoints: [number, number][]; onStart: () => void; onPause: () => void; onResume: () => void; onFinish: () => void }) {
+function RunPage({ runState, elapsed, distance, gpsMessage, runNotice, routePoints, onStart, onPause, onResume, onFinish }: { runState: 'idle' | 'running' | 'paused'; elapsed: number; distance: number; gpsMessage: string; runNotice: string; routePoints: [number, number][]; onStart: () => void; onPause: () => void; onResume: () => void; onFinish: () => void }) {
   const latitudes = routePoints.map(([latitude]) => latitude)
   const longitudes = routePoints.map(([, longitude]) => longitude)
   const minLatitude = Math.min(...latitudes)
@@ -375,7 +402,7 @@ function RunPage({ runState, elapsed, distance, gpsMessage, routePoints, onStart
   const latitudeRange = Math.max(Math.max(...latitudes) - minLatitude, 0.00001)
   const longitudeRange = Math.max(Math.max(...longitudes) - minLongitude, 0.00001)
   const points = routePoints.length > 1 ? routePoints.map(([latitude, longitude]) => `${20 + (longitude - minLongitude) / longitudeRange * 300},${170 - (latitude - minLatitude) / latitudeRange * 135}`).join(' ') : '30,150 72,128 107,139 151,95 192,106 234,62 269,76 310,34'
-  return <section className="run-page"><div className="page-intro"><div><p className="eyebrow">YOUR NEXT STEP</p><h1>{runState === 'idle' ? '準備好了嗎？' : runState === 'paused' ? '休息一下也很好。' : '享受每一步。'}</h1><p className="welcome-sub">{runState === 'idle' ? '綁好鞋帶，剩下的交給今天的自己。' : '每一次呼吸，都是向前的證明。'}</p></div><span className={`live-badge ${runState !== 'running' ? 'is-paused' : ''}`}><span />{runState === 'running' ? 'GPS 記錄中' : runState === 'paused' ? '已暫停' : '準備開始'}</span></div><div className="run-layout"><div className="panel run-main-panel"><div className="run-map"><div className="map-street street-one" /><div className="map-street street-two" /><div className="map-street street-three" /><div className="map-street street-four" /><div className="map-label label-park">RIVERSIDE PARK</div><div className="map-label label-road">GREENWAY TRAIL</div><svg viewBox="0 0 340 190" preserveAspectRatio="none" className="map-route"><polyline points={points} fill="none" stroke="#618b57" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" strokeDasharray={routePoints.length < 2 ? '0' : undefined} /></svg><span className="map-pin"><MapPin size={17} fill="#668c5c" /></span><span className="map-compass"><Compass size={17} />N</span><div className="map-credit">路線示意圖</div></div><div className="run-metrics"><div><span>距離</span><strong>{distance.toFixed(2)}<small>km</small></strong></div><div><span>時間</span><strong>{formatDuration(elapsed)}</strong></div><div><span>平均配速</span><strong>{paceFor(distance, elapsed)}<small>/km</small></strong></div></div>{gpsMessage && <div className="inline-notice"><MapPin size={15} />{gpsMessage}</div>}<div className="run-controls">{runState === 'idle' ? <button className="button button-dark button-run" onClick={onStart}><Play size={18} fill="currentColor" />開始跑步</button> : <><button className="button button-pause" onClick={runState === 'running' ? onPause : onResume}>{runState === 'running' ? <Pause size={18} /> : <Play size={18} fill="currentColor" />}{runState === 'running' ? '暫停' : '繼續'}</button><button className="button button-finish" onClick={onFinish}><Check size={18} />完成跑步</button></>}</div><p className="run-hint">跑步中可隨時暫停，結束後將自動儲存本次紀錄。</p></div><aside className="run-side"><div className="panel run-plan-card"><span className="section-kicker">TODAY'S WORKOUT</span><h3>輕鬆跑</h3><p>保持可以輕鬆對話的速度，讓身體慢慢暖起來。</p><div className="plan-target"><Target size={17} /><span>目標距離</span><strong>4 km</strong></div><div className="plan-target"><Activity size={17} /><span>目標配速</span><strong>7'00"–7'30"</strong></div></div><div className="panel run-tip"><span className="tip-icon"><Sparkles size={17} /></span><div><strong>今日小提醒</strong><p>跑前記得補充水分，出門前做 5 分鐘動態暖身。</p></div></div></aside></div></section>
+  return <section className="run-page"><div className="page-intro"><div><p className="eyebrow">YOUR NEXT STEP</p><h1>{runState === 'idle' ? '準備好了嗎？' : runState === 'paused' ? '休息一下也很好。' : '享受每一步。'}</h1><p className="welcome-sub">{runState === 'idle' ? '綁好鞋帶，剩下的交給今天的自己。' : '每一次呼吸，都是向前的證明。'}</p></div><span className={`live-badge ${runState !== 'running' ? 'is-paused' : ''}`}><span />{runState === 'running' ? 'GPS 記錄中' : runState === 'paused' ? '已暫停' : '準備開始'}</span></div><div className="run-layout"><div className="panel run-main-panel"><div className="run-map"><div className="map-street street-one" /><div className="map-street street-two" /><div className="map-street street-three" /><div className="map-street street-four" /><div className="map-label label-park">RIVERSIDE PARK</div><div className="map-label label-road">GREENWAY TRAIL</div><svg viewBox="0 0 340 190" preserveAspectRatio="none" className="map-route"><polyline points={points} fill="none" stroke="#618b57" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" strokeDasharray={routePoints.length < 2 ? '0' : undefined} /></svg><span className="map-pin"><MapPin size={17} fill="#668c5c" /></span><span className="map-compass"><Compass size={17} />N</span><div className="map-credit">路線示意圖</div></div><div className="run-metrics"><div><span>距離</span><strong>{distance.toFixed(2)}<small>km</small></strong></div><div><span>時間</span><strong>{formatDuration(elapsed)}</strong></div><div><span>平均配速</span><strong>{paceFor(distance, elapsed)}<small>/km</small></strong></div></div>{gpsMessage && <div className="inline-notice"><MapPin size={15} />{gpsMessage}</div>}{runNotice && <div className="inline-notice" role="status"><Clock3 size={15} />{runNotice}</div>}<div className="run-controls">{runState === 'idle' ? <button className="button button-dark button-run" onClick={onStart}><Play size={18} fill="currentColor" />開始跑步</button> : <><button className="button button-pause" onClick={runState === 'running' ? onPause : onResume}>{runState === 'running' ? <Pause size={18} /> : <Play size={18} fill="currentColor" />}{runState === 'running' ? '暫停' : '繼續'}</button><button className="button button-finish" onClick={onFinish}><Check size={18} />完成跑步</button></>}</div><p className="run-hint">跑步中可隨時暫停，結束後將自動儲存本次紀錄。</p></div><aside className="run-side"><div className="panel run-plan-card"><span className="section-kicker">TODAY'S WORKOUT</span><h3>輕鬆跑</h3><p>保持可以輕鬆對話的速度，讓身體慢慢暖起來。</p><div className="plan-target"><Target size={17} /><span>目標距離</span><strong>4 km</strong></div><div className="plan-target"><Activity size={17} /><span>目標配速</span><strong>7'00"–7'30"</strong></div></div><div className="panel run-tip"><span className="tip-icon"><Sparkles size={17} /></span><div><strong>今日小提醒</strong><p>跑前記得補充水分，出門前做 5 分鐘動態暖身。</p></div></div></aside></div></section>
 }
 
 function TrainingPage({ goal, setGoal, level, setLevel, days, setDays, generated, onGenerate, onFeedback }: { goal: string; setGoal: (value: string) => void; level: string; setLevel: (value: string) => void; days: string; setDays: (value: string) => void; generated: boolean; onGenerate: () => void; onFeedback: (fatigue: number) => void }) {
@@ -405,7 +432,9 @@ function TrainingPage({ goal, setGoal, level, setLevel, days, setDays, generated
 
 function HistoryPage({ runs, selectedRun, onSelect, onJournal, onDelete, onVisibility, onShare }: { runs: RunRecord[]; selectedRun: string | null; onSelect: (id: string | null) => void; onJournal: (run: RunRecord) => void; onDelete: (id: string) => void; onVisibility: (id: string, visibility: RunRecord['visibility']) => void; onShare: (run: RunRecord) => void }) {
   const [filter, setFilter] = useState('全部紀錄')
-  const filteredRuns = runs.filter((run) => filter === '全部紀錄' || new Date(run.date).getMonth() === today.getMonth())
+  // AC-13-4：「本月」必須同時比對年份，否則會把去年同月份的紀錄算進來。
+  const isThisMonth = (date: Date) => date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth()
+  const filteredRuns = runs.filter((run) => filter === '全部紀錄' || isThisMonth(new Date(run.date)))
   const activeRun = runs.find((run) => run.id === selectedRun)
   return <><div className="page-intro"><div><p className="eyebrow">YOUR RUN JOURNAL</p><h1>每一次出發，都值得記錄。</h1><p className="welcome-sub">回顧走過的路，看見正在進步的自己。</p></div><button className="select-button filter-select" onClick={() => setFilter(filter === '全部紀錄' ? '本月紀錄' : '全部紀錄')}><CalendarDays size={15} />{filter}<ChevronDown size={14} /></button></div><div className="history-layout"><section className="panel history-panel"><div className="panel-heading"><div><p className="section-kicker">RUN HISTORY</p><h2>跑步紀錄 <span className="count-badge">{filteredRuns.length}</span></h2></div><span className="history-total">{filteredRuns.reduce((sum, run) => sum + run.distance, 0).toFixed(1)} km 總距離</span></div>{filteredRuns.length ? <div className="history-list">{filteredRuns.map((run) => <button key={run.id} className={`history-row ${run.id === selectedRun ? 'selected' : ''}`} onClick={() => onSelect(run.id)}><span className="history-date"><strong>{new Date(run.date).getDate()}</strong><small>{new Intl.DateTimeFormat('zh-TW', { month: 'short' }).format(new Date(run.date))}</small></span><span className="history-route-icon"><Route size={17} /></span><span className="history-info"><strong>{run.note ? '自由跑' : '日常訓練'}</strong><small>{new Intl.DateTimeFormat('zh-TW', { weekday: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(run.date))}</small>{run.note && <small className="journal-preview">「{run.note}」</small>}</span><span className="history-stat"><strong>{formatDistance(run.distance)}</strong><small>{formatDuration(run.duration)}</small></span><span className="history-stat pace-stat"><strong>{run.pace}</strong><small>平均配速</small></span><ChevronRight size={16} className="row-chevron" /></button>)}</div> : <EmptyState text="還沒有跑步紀錄，開始跑步後就會出現在這裡。" />}</section>{activeRun && <aside className="panel run-detail"><div className="detail-top"><div><p className="section-kicker">RUN DETAIL</p><h2>跑步詳情</h2></div><button className="icon-button subtle" aria-label="關閉跑步詳情" onClick={() => onSelect(null)}><X size={18} /></button></div><div className="detail-date">{formatDate(new Date(activeRun.date))}</div><div className="detail-map"><span className="detail-map-blob" /><Route size={26} /></div><div className="detail-primary"><strong>{formatDistance(activeRun.distance)}</strong><span>距離</span></div><div className="detail-metrics"><div><Clock3 size={15} /><strong>{formatDuration(activeRun.duration)}</strong><small>運動時間</small></div><div><Activity size={15} /><strong>{activeRun.pace}</strong><small>平均配速</small></div></div>{activeRun.note && <div className="detail-journal"><span>{activeRun.mood || '跑步日誌'}</span><p>{activeRun.note}</p></div>}<label className="visibility-field">公開範圍<select value={activeRun.visibility} onChange={(event) => onVisibility(activeRun.id, event.target.value as RunRecord['visibility'])}><option value="friends">好友可見</option><option value="public">公開</option><option value="private">私人</option></select></label><button className="button button-lime button-full" onClick={() => onJournal(activeRun)}>{activeRun.note ? '編輯跑步日誌' : '新增跑步日誌'} <ArrowRight size={15} /></button><button className="button button-dark button-full share-run-button" onClick={() => onShare(activeRun)}><Share2 size={15} />分享到好友動態</button><button className="delete-button" onClick={() => onDelete(activeRun.id)}>刪除這筆紀錄</button></aside>}</div></>
 }
