@@ -890,7 +890,7 @@ describe('US-16 年度回顧 / US-17 分享年度回顧', () => {
 
   it('AC-17-1: 支援系統分享時開啟分享，內容含年份、總距離與次數', async () => {
     seed({ runs: yearRuns() })
-    const share = vi.fn().mockResolvedValue(undefined)
+    const share = vi.fn<(data?: ShareData) => Promise<void>>().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'share', { configurable: true, value: share })
     const user = userEvent.setup()
     render(<App />)
@@ -918,7 +918,7 @@ describe('US-16 年度回顧 / US-17 分享年度回顧', () => {
 
   it('AC-17-3: 使用者取消分享時不顯示錯誤', async () => {
     seed({ runs: yearRuns() })
-    Object.defineProperty(navigator, 'share', { configurable: true, value: vi.fn().mockRejectedValue(new DOMException('cancel', 'AbortError')) })
+    Object.defineProperty(navigator, 'share', { configurable: true, value: vi.fn<(data?: ShareData) => Promise<void>>().mockRejectedValue(new DOMException('cancel', 'AbortError')) })
     const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
     const user = userEvent.setup()
     render(<App />)
@@ -933,7 +933,7 @@ describe('US-16 年度回顧 / US-17 分享年度回顧', () => {
     ['非 Error 的拒絕值', { reason: 'unknown' }],
   ])('AC-17-4: 分享失敗（%s）時提示分享失敗', async (_label, failure) => {
     seed({ runs: yearRuns() })
-    Object.defineProperty(navigator, 'share', { configurable: true, value: vi.fn().mockRejectedValue(failure) })
+    Object.defineProperty(navigator, 'share', { configurable: true, value: vi.fn<(data?: ShareData) => Promise<void>>().mockRejectedValue(failure) })
     const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
     const user = userEvent.setup()
     render(<App />)

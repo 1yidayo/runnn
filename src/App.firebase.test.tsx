@@ -2,12 +2,13 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import App from './App'
+import type * as FirebaseModule from './firebase'
 import { makeRun, seed, stored } from './test/helpers'
 
 // Firebase 模式：以 mock 取代 ./firebase，模擬雲端成功／找不到文件／失敗。
 const cloud = vi.hoisted(() => ({
-  loadCloudData: vi.fn(),
-  saveCloudData: vi.fn(),
+  loadCloudData: vi.fn<typeof FirebaseModule.loadCloudData>(),
+  saveCloudData: vi.fn<typeof FirebaseModule.saveCloudData>(),
 }))
 
 vi.mock('./firebase', () => ({

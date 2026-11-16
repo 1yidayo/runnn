@@ -40,12 +40,12 @@ export function mockGeolocation() {
   const watchers = new Map<number, { success: PositionCallback; error: ErrorCallback }>()
   let nextId = 1
   const geolocation = {
-    watchPosition: vi.fn((success: PositionCallback, error: ErrorCallback) => {
+    watchPosition: vi.fn<(success: PositionCallback, error: ErrorCallback) => number>((success, error) => {
       const id = nextId++
       watchers.set(id, { success, error })
       return id
     }),
-    clearWatch: vi.fn((id: number) => { watchers.delete(id) }),
+    clearWatch: vi.fn<(id: number) => void>((id) => { watchers.delete(id) }),
   }
   Object.defineProperty(navigator, 'geolocation', { configurable: true, value: geolocation })
   return {
