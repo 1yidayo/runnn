@@ -1,27 +1,25 @@
 # PR 檢核卡 — `review/pr-four-gates` → `main`
 
-> 審查日期：2026-11-16　｜　審查分支：`review/pr-four-gates`（從 `main@5767478` 分出）
-> 標記：✅ 原本就通過　🔧 已補上／已修正　❌ 無法自動處理（附原因）
+> 審查日期：2026-11-16（第 2 輪，依產品負責人回覆的 7 項決定更新）
+> 標記：✅ 通過（原本就通過）　🔧 通過（已補上／已修正）　⏳ 等待中　❌ 未通過或無法自動處理（附原因）
 
-## 合併裁決：**[Request Changes]**
+## 四關總覽
 
-四關的自動檢查在補齊後全部通過（單元／元件 103、Firestore 規則 6、E2E 4，共 113 個測試；Lint 0；Audit 0）。
-**但還有 5 類「待人工決定」事項尚未處理**（見第 5 節），依規則判定為 Request Changes。
-具體、可執行的修改要求列在第 6 節。
-
----
-
-## 0. 準備
-
-| 項目 | 結果 | 證據 |
+| 關卡 | 結果 | 摘要 |
 |---|---|---|
-| `git diff main...HEAD --stat` | ❌ 原始差異為空 | 審查開始時 repo 在 `main`，`origin/add-testing-infrastructure` 與 `main` 同為 `5767478`，`git diff main...HEAD --stat` 無輸出。因此**以整個 repo 為審查範圍**，並另開 `review/pr-four-gates` 分支提交修正。 |
-| User Story／AC 位置 | 🔧 原本不存在 | README 只有功能描述，沒有 User Story 與 AC。User Story 改用**使用者提供的 17 個功能**（US-01～US-17）；AC 為 AI 草擬，寫在 [docs/acceptance-criteria.md](docs/acceptance-criteria.md)，已標註「AI 草擬，待人工確認」。 |
-| 專案性質 | — | React 19 + Vite 8 純前端 SPA。資料層為 `localStorage`（本機模式）與 Firestore 文件 `users/{uid}/appData/main`（[src/firebase.ts:39](src/firebase.ts#L39)）。**沒有自建 HTTP API，也沒有金額。** |
+| 準備 | 🔧 通過 | 原始 `main...HEAD` 為空，改以整個 repo 為範圍；User Story 用使用者提供的 17 個；AC 補在 `docs/acceptance-criteria.md` |
+| 第一關：User Story 與 AC | 🔧 通過（⏳ 待組員確認） | 18 節（含共通 AC-00-1）共 86 條 GWT AC；每個 US 都有正常＋≥2 異常；9 條功能缺口標記「未排入此次 PR」 |
+| 第二關：測試依 AC 撰寫 | 🔧 通過 | 77／77 條可測 AC 都有測試；162 個測試（單元／元件 145、規則 12、E2E 5）；依 AC 抓到並修正 12 個實作 bug |
+| 第三關：測試真實執行 | 🔧 本機通過／⏳ GitHub CI 待執行 | 乾淨 clone 全綠、Lint 0；AC-10-2 flaky 已找到根因並修正；GitHub Actions 等 PR 開立後才會觸發 |
+| 第四關：綜合裁決 | ❌ 有 1 項契約問題待決定 | 無 `any`、Audit 0；發現 Firestore 巢狀陣列 bug（修正需改文件格式，**只列出不修改**） |
+| **合併裁決** | **[Request Changes]** | 理由見第 6 節 |
 
-本次審查的 commit 清單（`git log --oneline main..HEAD`）：
+本輪 commit（`git log --oneline main..HEAD`，新→舊，前 2 筆為本輪新增）：
 
 ```
+cb0a639 review: 第2關 - 舊紀錄備份→修復→排除、AC-00-1 對應、修正 flaky 時鐘測試
+adc0659 review: 第1關 - 依產品負責人決定更新 AC（備份/修復/排除、App 啟動、未排入項目）
+8dfe65a review: 第4關 - 補上 PR 檢核卡報告 PR_REVIEW_REPORT.md
 f3aaa53 review: 第4關 - 依賴套件於 semver 範圍內安全升級
 4ff95a1 review: 第3關 - 補上 CI workflow 與 Oxlint 規則（禁止 any、skip、only、註解測試）
 8bc613b review: 第2關 - 依 AC 補齊單元/元件/規則/E2E 測試並修正實作 bug
@@ -31,225 +29,223 @@ f3aaa53 review: 第4關 - 依賴套件於 semver 範圍內安全升級
 f978ed4 review: 第1關 - 補上 User Story 與 GWT 格式 AC（AI 草擬，待人工確認）
 ```
 
----
+### 產品負責人 7 項決定的處理狀況
 
-## 1. 需求與 AC 審查（第一關）
-
-| 檢查項 | 結果 | 證據 |
-|---|---|---|
-| 每個 User Story 都有明確 AC | 🔧 | 17 個 US 共 79 條 AC，原本 0 條（[docs/acceptance-criteria.md](docs/acceptance-criteria.md)） |
-| AC 為 Given-When-Then 格式 | 🔧 | 79／79 條皆為 GWT |
-| 正常路徑＋至少 2 個異常情境 | 🔧 | 17／17 個 US 皆符合（最少者 US-03、US-09：1 正常＋2 異常） |
-| 輸入無效值 | 🔧 | AC-05-4、AC-06-3、AC-07-3、AC-10-5、AC-10-6、AC-11-3、AC-12-3 |
-| 找不到資源 | 🔧 | AC-04-3、AC-10-8、AC-12-2、AC-13-3、AC-16-2 |
-| 權限不足 | 🔧 | AC-05-3（私人紀錄）、AC-08-2（定位權限）、AC-10-11（Firestore 他人資料） |
-| 金額邊界（0、負數、上限） | ❌ 不適用 | 專案沒有金額。改以距離／時間／讚數／進度作數值邊界：0（AC-10-2、AC-10-3）、負數（AC-06-4、AC-10-6）、上限（AC-07-4、AC-11-4、AC-12-5、AC-14-2、AC-14-3） |
-
-**AC 清單**（全部為「補上」，原有 0 條；🆕＝實作不符已修正；🚧＝功能未實作，無測試）
-
-| AC | 正常／異常 | GWT | 原有／補上 | | AC | 正常／異常 | GWT | 原有／補上 |
-|---|---|---|---|---|---|---|---|---|
-| AC-01-1 | 正常 | ✅ | 補上 | | AC-10-1 🆕 | 正常 | ✅ | 補上 |
-| AC-01-2 | 異常（邊界） | ✅ | 補上 | | AC-10-2 🆕 | 異常（邊界 0） | ✅ | 補上 |
-| AC-01-3 | 異常（邊界） | ✅ | 補上 | | AC-10-3 | 異常（邊界 0） | ✅ | 補上 |
-| AC-02-1 | 正常 | ✅ | 補上 | | AC-10-4 | 正常 | ✅ | 補上 |
-| AC-02-2 | 異常（邊界） | ✅ | 補上 | | AC-10-5 🆕 | 異常（無效值） | ✅ | 補上 |
-| AC-02-3 | 異常（邊界） | ✅ | 補上 | | AC-10-6 🆕 | 異常（型別防衛） | ✅ | 補上 |
-| AC-02-4 🚧 | 正常 | ✅ | 補上 | | AC-10-7 | 正常 | ✅ | 補上 |
-| AC-03-1 | 正常 | ✅ | 補上 | | AC-10-8 | 異常（找不到） | ✅ | 補上 |
-| AC-03-2 🚧 | 異常 | ✅ | 補上 | | AC-10-9 | 異常（服務失敗） | ✅ | 補上 |
-| AC-03-3 🚧 | 異常 | ✅ | 補上 | | AC-10-10 | 異常（服務失敗） | ✅ | 補上 |
-| AC-04-1 | 正常 | ✅ | 補上 | | AC-10-11 | 異常（權限不足） | ✅ | 補上 |
-| AC-04-2 | 正常 | ✅ | 補上 | | AC-11-1 | 正常 | ✅ | 補上 |
-| AC-04-3 | 異常（找不到） | ✅ | 補上 | | AC-11-2 | 正常 | ✅ | 補上 |
-| AC-04-4 | 異常（邊界） | ✅ | 補上 | | AC-11-3 | 異常（無效值） | ✅ | 補上 |
-| AC-04-5 🆕 | 異常（邊界） | ✅ | 補上 | | AC-11-4 | 異常（上限） | ✅ | 補上 |
-| AC-04-6 | 異常 | ✅ | 補上 | | AC-12-1 | 正常 | ✅ | 補上 |
-| AC-05-1 | 正常 | ✅ | 補上 | | AC-12-2 | 異常（找不到） | ✅ | 補上 |
-| AC-05-2 | 正常 | ✅ | 補上 | | AC-12-3 🆕 | 異常（無效值） | ✅ | 補上 |
-| AC-05-3 | 異常（權限不足） | ✅ | 補上 | | AC-12-4 | 異常（邊界） | ✅ | 補上 |
-| AC-05-4 🆕 | 異常（無效值） | ✅ | 補上 | | AC-12-5 | 異常（上限） | ✅ | 補上 |
-| AC-06-1 | 正常 | ✅ | 補上 | | AC-13-1 🆕 | 正常 | ✅ | 補上 |
-| AC-06-2 | 正常 | ✅ | 補上 | | AC-13-2 | 正常 | ✅ | 補上 |
-| AC-06-3 | 異常（無效值） | ✅ | 補上 | | AC-13-3 | 異常（找不到） | ✅ | 補上 |
-| AC-06-4 | 異常（邊界：負數） | ✅ | 補上 | | AC-13-4 🆕 | 異常（邊界） | ✅ | 補上 |
-| AC-07-1 | 正常 | ✅ | 補上 | | AC-13-5 | 正常 | ✅ | 補上 |
-| AC-07-2 | 正常 | ✅ | 補上 | | AC-13-6 🚧 | 正常 | ✅ | 補上 |
-| AC-07-3 | 異常（無效值） | ✅ | 補上 | | AC-14-1 | 正常 | ✅ | 補上 |
-| AC-07-4 | 異常（上限） | ✅ | 補上 | | AC-14-2 | 異常（邊界） | ✅ | 補上 |
-| AC-07-5 🚧 | 正常 | ✅ | 補上 | | AC-14-3 | 異常（邊界） | ✅ | 補上 |
-| AC-08-1 🆕 | 正常 | ✅ | 補上 | | AC-14-4 🚧 | 正常 | ✅ | 補上 |
-| AC-08-2 | 異常（權限不足） | ✅ | 補上 | | AC-15-1 | 正常 | ✅ | 補上 |
-| AC-08-3 | 異常（不支援） | ✅ | 補上 | | AC-15-2 | 正常 | ✅ | 補上 |
-| AC-09-1 | 正常 | ✅ | 補上 | | AC-15-3 | 異常（取消） | ✅ | 補上 |
-| AC-09-2 | 異常 | ✅ | 補上 | | AC-15-4 🚧 | 正常 | ✅ | 補上 |
-| AC-09-3 | 異常 | ✅ | 補上 | | AC-15-5 🚧 | 正常 | ✅ | 補上 |
-| | | | | | AC-16-1～4 | 正常 2／異常 2 | ✅ | 補上 |
-| | | | | | AC-17-1～4 | 正常 1／異常 3 | ✅ | 補上 |
-| | | | | | AC-17-5 🚧 | 正常 | ✅ | 補上 |
+| # | 決定 | 狀況 | 證據 |
+|---|---|---|---|
+| 1 | push 分支、開 PR、CI 四個 job 全綠 | ⏳ 已 push；**開 PR 需要 GitHub 登入** | `git push` 成功（`origin/review/pr-four-gates`）。本機原本沒有 `gh`，已用 winget 安裝 GitHub CLI 2.104.0，`gh auth status` 為未登入 |
+| 2 | 舊紀錄：先備份 → 修復 → 修不好才排除，補 AC 與測試 | 🔧 完成 | AC-10-5、10-6、10-12～10-17、12-3；第 2 節 |
+| 3 | 9 項未實作功能標為「未排入此次 PR」 | 🔧 完成 | AC 文件 9 個表格列＋9 個條目皆標記，無測試 |
+| 4 | smoke.spec.ts 補 AC「App 能正常啟動並顯示首頁」 | 🔧 完成 | 新增 AC-00-1；[e2e/smoke.spec.ts:3](e2e/smoke.spec.ts#L3) 改名對應 |
+| 5 | jsdom 不升級、@types/node 維持 24 | ✅ 照辦 | `package.json` 未變動這兩項 |
+| 6 | 追查 AC-10-2 偶發失敗，若 flaky 則修正（不可 retry／skip） | 🔧 確認是 flaky，已修正 | 第 3 節 |
+| 7 | AC 人工確認由組員進行 | ⏳ 等待中 | 86 條 AC 仍標「AI 草擬，待人工確認」，待你通知後移除 |
 
 ---
 
-## 2. 測試對齊度（第二關）
+## 1. 需求與 AC 審查（第一關）— 🔧 通過，⏳ 待組員確認
 
 | 檢查項 | 結果 | 證據 |
 |---|---|---|
-| AC ↔ 測試一對一對應 | 🔧 | 審查前：repo 沒有任何 AC，只有 2 個單元測試（[src/data.test.ts](src/data.test.ts)，事後可對應到 AC-10-7）和 1 個 E2E 冒煙測試。審查後：**70／70 條可測 AC 都有測試**，測試名稱開頭即 AC 編號；9 條 🚧 功能缺口無測試（因為功能不存在）。 |
-| 對不到 AC 的測試 | ⚠️ 1 個 | [e2e/smoke.spec.ts:3](e2e/smoke.spec.ts#L3)（首頁＋導覽冒煙測試）對不到任何 AC → **未刪除，列入待人工決定** |
-| 反向編造的測試（照實作抄預期值） | 🔧 | 原有 [src/data.test.ts](src/data.test.ts) 的預期值與 AC-10-7 一致，不是照抄。新增測試一律用 AC 寫預期值，因此抓到 **12 個實作 bug**（見下表）。US-01 課表只斷言 AC 要求的性質（跑步日數、總量＝加總、強度單調），**刻意不斷言實作裡寫死的公里數**。 |
-| 單元測試涵蓋邊界值 | 🔧 | 週一 00:00／上週日 23:59:59（[src/data.test.ts:102](src/data.test.ts#L102)）、9.99／10 km、9／10 次（[src/App.test.tsx:784-808](src/App.test.tsx#L784)）、12/31 23:59／1/1 00:00（[src/App.test.tsx:873](src/App.test.tsx#L873)）、0 秒、0 km、24／120 字上限 |
-| 單元測試涵蓋型別防衛 | 🔧 | `distance` 為字串／負數／NaN／Infinity、`duration` 為字串／負數、缺 `id`、無效 `date`、紀錄為 `null`／數字（[src/data.test.ts:53-82](src/data.test.ts#L53)）；無效公開範圍（[src/data.test.ts:85](src/data.test.ts#L85)） |
-| 單元測試涵蓋例外錯誤碼 | 🔧 | Firestore 拒絕斷言 `error.code === 'permission-denied'`（[tests/firestore.rules.test.ts:44-78](tests/firestore.rules.test.ts#L44)）；Firebase 未設定斷言 `'Firebase 尚未完成設定'`（[src/firebase.test.ts:11](src/firebase.test.ts#L11)）；雲端失敗斷言特定狀態訊息（[src/App.firebase.test.tsx:47-76](src/App.firebase.test.tsx#L47)） |
-| E2E 完整資料流 | 🔧 | [e2e/run-flow.spec.ts:23](e2e/run-flow.spec.ts#L23)：真實 Chromium → Playwright 模擬 GPS → UI 操作 → **讀 `localStorage` 斷言寫入值** → 重新整理後再讀回。Firestore 權限以 Emulator 實際讀寫驗證（[tests/firestore.rules.test.ts](tests/firestore.rules.test.ts)）。 |
-| 回傳標準 Envelope | ❌ 不適用 | 專案沒有 HTTP API，沒有 Envelope 可以驗證。 |
-| 無虛無斷言／循環論證 | ✅🔧 | 掃描 `toBeTruthy|toBeFalsy|toBeDefined()|not.toBeNull|expect(true)` → 0 筆；並做**變異測試**確認斷言真的有效（見下） |
+| 每個 User Story 都有明確 AC | 🔧 | 17 個 US（使用者提供）＋共通 1 節，共 86 條 AC（[docs/acceptance-criteria.md](docs/acceptance-criteria.md)）；審查前為 0 條 |
+| AC 為 Given-When-Then | 🔧 | 86／86 |
+| 正常路徑＋至少 2 個異常 | 🔧 | 17／17 個 US 符合。共通節 AC-00-1 依指示只有一條（冒煙用途） |
+| 輸入無效值 | 🔧 | AC-05-4、06-3、07-3、10-5、10-6、10-12、11-3、12-3 |
+| 找不到資源 | 🔧 | AC-04-3、10-8、10-16（無備份）、12-2、13-3、16-2 |
+| 權限不足 | 🔧 | AC-05-3（私人紀錄）、08-2（定位）、10-11（他人資料）、10-17（備份不可竄改） |
+| 金額邊界 | ❌ 不適用 | 沒有金額。以距離／時間／讚數／進度代替：0（AC-10-2、10-3）、負數（06-4、10-12）、上限（07-4、11-4、12-5、14-2、14-3） |
+| 未排入此次 PR | 🔧 已標記 | AC-02-4、03-2、03-3、07-5、13-6、14-4、15-4、15-5、17-5 |
 
-**依 AC 測試發現並修正的實作 bug**（測試失敗 → 修實作，沒有改測試去配合實作）
+本輪新增或改寫的 AC（全部「補上」、GWT 格式）：
+
+| AC | 正常／異常 | 內容 |
+|---|---|---|
+| AC-00-1 | 正常 | App 能正常啟動並顯示首頁（本機模式），可切換頁面 |
+| AC-10-5（改寫） | 異常 | 本機資料不是合法 JSON → **先備份原文**再用預設資料 |
+| AC-10-6（改寫） | 異常 | 可無損轉換的型別錯誤 → 修復後保留 |
+| AC-10-12 | 異常 | 無法得知正確值 → 排除 |
+| AC-10-13 | 異常 | 修復／排除前先備份到本機 `runnn-backups`，同批不重複 |
+| AC-10-14 | 異常 | 雲端資料異常 → 先備份到 `users/{uid}/backups`，成功才同步回雲端 |
+| AC-10-15 | 異常 | 雲端備份失敗 → 暫停雲端同步，不覆寫雲端原始資料 |
+| AC-10-16 | 正常 | 個人檔案可匯出備份 JSON 檔；無備份時提示 |
+| AC-10-17 | 異常 | 備份只有本人能新增／讀取，任何人都不能修改或刪除 |
+| AC-12-3（改寫） | 異常 | 統計：可修復者計入、無法修復者不計入 |
+
+（前一輪 79 條 AC 的完整清單見 [docs/acceptance-criteria.md](docs/acceptance-criteria.md) 各節表格。）
+
+---
+
+## 2. 測試對齊度（第二關）— 🔧 通過
+
+| 檢查項 | 結果 | 證據 |
+|---|---|---|
+| AC ↔ 測試一對一 | 🔧 | 77／77 條可測 AC 有測試，測試名稱開頭即 AC 編號；9 條「未排入此次 PR」無測試 |
+| 對不到 AC 的測試 | 🔧 0 個 | 原本唯一的 [e2e/smoke.spec.ts:3](e2e/smoke.spec.ts#L3) 已對應 AC-00-1 |
+| 反向編造（照實作抄預期值） | 🔧 | 預期值都來自 AC；本輪的修復測試先寫好才實作，實作前全紅 |
+| 單元：邊界值 | 🔧 | 週一 00:00／上週日 23:59:59、9.99／10 km、9／10 次、跨年、0 秒、0 km、24／120 字、配速四捨五入（[src/data.test.ts](src/data.test.ts) `formatPace`） |
+| 單元：型別防衛 | 🔧 | 11 種可修復＋10 種無法修復＋非物件（[src/data.test.ts:50-142](src/data.test.ts#L50)） |
+| 單元：例外錯誤碼 | 🔧 | `permission-denied`（[tests/firestore.rules.test.ts](tests/firestore.rules.test.ts)）、`Firebase 尚未完成設定`（[src/firebase.test.ts](src/firebase.test.ts)） |
+| E2E 完整資料流 | 🔧 | [e2e/run-flow.spec.ts](e2e/run-flow.spec.ts)：GPS → UI → localStorage 寫入 → 重新整理讀回；舊紀錄 → 備份 → 修復／排除 → **實際下載**匯出檔並比對內容 |
+| 回傳標準 Envelope | ❌ 不適用 | 沒有 HTTP API |
+| 無虛無斷言／循環論證 | ✅ | 掃描結果 0 筆；變異測試證實斷言有效（下表） |
+
+測試數量（乾淨 clone 實測）：
+
+| 檔案 | 數量 | 對應 |
+|---|---|---|
+| [src/App.test.tsx](src/App.test.tsx) | 77 | US-01～US-17 元件層級 |
+| [src/data.test.ts](src/data.test.ts) | 49 | 修復／排除、配速、週起訖、舊資料相容 |
+| [src/App.firebase.test.tsx](src/App.firebase.test.tsx) | 8 | Firebase 模式：同步、失敗、雲端備份 |
+| [src/backup.test.ts](src/backup.test.ts) | 7 | 本機備份區、匯出檔 |
+| [src/firebase.test.ts](src/firebase.test.ts) | 4 | 未設定時的錯誤 |
+| [tests/firestore.rules.test.ts](tests/firestore.rules.test.ts) | 12 | Emulator：資料與備份權限 |
+| [e2e/](e2e/) | 5 | 真實瀏覽器流程 |
+| **合計** | **162** | |
+
+依 AC 測試發現並修正的實作 bug（測試失敗 → 修實作）：
 
 | # | AC | Bug | 修正位置 |
 |---|---|---|---|
-| 1 | AC-08-1、AC-10-1 | **正式環境的 GPS 距離永遠是 0 km**：`setDistance` 的 updater 延遲執行，讀到的 `previousPosition.current` 已被下一行覆寫成 `point` | [src/App.tsx:107](src/App.tsx#L107) |
-| 2 | AC-08-1、AC-10-1 | 配速用未四捨五入的距離計算，導致紀錄「1.00 km／00:05:00」卻顯示配速 4'59" | [src/App.tsx:27](src/App.tsx#L27) |
-| 3 | AC-10-2 | 開始後立刻按完成會存下 0 秒的空紀錄 | [src/App.tsx:164](src/App.tsx#L164) |
-| 4 | AC-10-5 | `localStorage` 損毀時 `catch {}` 靜默吞錯 | [src/App.tsx:46](src/App.tsx#L46) |
-| 5 | AC-10-6、AC-12-3 | 型別錯誤紀錄會讓統計變成字串串接，畫面直接崩潰（`amount.toFixed is not a function`） | [src/data.ts:90](src/data.ts#L90) |
-| 6 | AC-05-4 | 無效的公開範圍原值保留 | [src/data.ts:84](src/data.ts#L84) |
-| 7 | AC-13-1 | 紀錄不依日期排序 | [src/App.tsx:200](src/App.tsx#L200) |
-| 8 | AC-13-4 | 「本月」只比對月份，會把去年同月份算進來 | [src/App.tsx:436](src/App.tsx#L436) |
-| 9 | AC-04-5 | 接受邀請時若對方已是好友會重複加入 | [src/App.tsx:368](src/App.tsx#L368) |
-| 10 | AC-17-4 | 分享以非 `Error` 值失敗時不提示 | [src/App.tsx:236](src/App.tsx#L236) |
-| 11 | — | 測試基礎設施：Vitest 未開 `globals`，Testing Library 不會自動 cleanup | [src/test/setup.ts](src/test/setup.ts) |
-| 12 | — | `e2e/`、`tests/` 沒有被 `tsc -b` 型別檢查 | [tsconfig.node.json](tsconfig.node.json) |
+| 1 | AC-08-1 | **GPS 距離永遠是 0 km**（updater 延遲讀到已被覆寫的 `previousPosition`） | [src/App.tsx:147](src/App.tsx#L147) |
+| 2 | AC-08-1、10-1 | 配速用未四捨五入距離計算，三個數字不一致 | [src/data.ts:88](src/data.ts#L88) |
+| 3 | AC-10-2 | 0 秒會存成空紀錄 | [src/App.tsx:204](src/App.tsx#L204) |
+| 4 | AC-10-5 | 本機資料損毀時 `catch {}` 靜默吞錯，且原文被預設資料覆蓋 | [src/App.tsx:37](src/App.tsx#L37) |
+| 5 | AC-10-6、10-12 | 型別錯誤紀錄讓統計崩潰（`toFixed is not a function`） | [src/data.ts:138](src/data.ts#L138) |
+| 6 | AC-10-13、10-14 | 修正後的資料直接覆寫原始資料，沒有任何備份 | [src/App.tsx:80](src/App.tsx#L80)、[src/App.tsx:110](src/App.tsx#L110) |
+| 7 | AC-05-4 | 無效公開範圍原值保留 | [src/data.ts:138](src/data.ts#L138) |
+| 8 | AC-13-1 | 紀錄未依日期排序 | [src/App.tsx:240](src/App.tsx#L240) |
+| 9 | AC-13-4 | 「本月」沒比對年份 | [src/App.tsx:491](src/App.tsx#L491) |
+| 10 | AC-04-5 | 接受邀請時重複加入好友 | [src/App.tsx:423](src/App.tsx#L423) |
+| 11 | AC-17-4 | 非 Error 的分享失敗不提示 | [src/App.tsx:276](src/App.tsx#L276) |
+| 12 | — | 測試基礎設施：未 cleanup、e2e/tests 未型別檢查、時鐘 flaky（第 3 節） | [src/test/setup.ts](src/test/setup.ts)、[tsconfig.node.json](tsconfig.node.json) |
 
-**變異測試（確認測試不是空轉）**
+變異測試（故意放回錯誤，確認測試會失敗）：
 
 | 注入的錯誤 | 結果 |
 |---|---|
-| 把 GPS 距離 bug 放回去 | 單元 AC-08-1、AC-10-1 失敗；E2E 失敗（`Expected "1.00km" / Received "0.00km"`）→ 已還原 |
-| 把 `firestore.rules` 改成 `allow read, write: if true` | 6 個規則測試中 4 個失敗（他人／未登入讀寫）→ 已還原 |
-| 寫入 `it.skip`、`it.only`、註解掉的測試、`any` | Oxlint 4 個 error 全部攔下 → 探測檔已刪除 |
+| 放回 GPS 距離 bug | 單元 2 個、E2E 1 個失敗（`Expected "1.00km" / Received "0.00km"`） |
+| `firestore.rules` 改成 `if true` | 規則測試 4 個失敗 |
+| 關掉「數字字串轉數字」修復 | 6 個失敗 |
+| 把備份 effect 移到「寫回資料」之後 | AC-10-13 失敗（備份晚於覆寫） |
+| 寫入 `it.skip`／`it.only`／註解測試／`any` | Oxlint 4 個 error |
+
+以上全部已還原。
 
 ---
 
-## 3. 測試執行真實性（第三關）
+## 3. 測試執行真實性（第三關）— 🔧 本機通過，⏳ GitHub CI 待執行
 
 | 檢查項 | 結果 | 證據 |
 |---|---|---|
-| CI workflow | 🔧 原本沒有 `.github/` | 新增 [.github/workflows/ci.yml](.github/workflows/ci.yml)：`lint`（Oxlint＋`tsc -b`＋build）、`unit`、`rules`（Java 21＋Firestore Emulator）、`e2e`（Playwright Chromium，失敗時上傳報告） |
-| Linter 設定 | ✅🔧 | 原本就有 Oxlint。補強 [.oxlintrc.json](.oxlintrc.json)：`typescript/no-explicit-any`、`vitest/no-disabled-tests`、`no-focused-tests`、`no-commented-out-tests` 皆設為 error |
-| 虛無斷言 | ✅ | `grep -rnE "toBeTruthy|toBeFalsy|toBeDefined\(\)|not\.toBeNull|not\.toBeUndefined|expect\(true\)" src e2e tests` → 0 筆 |
-| 被跳過的測試 | ✅ | `grep -rnE "\.(skip|only|todo)\(|\bxit\(|\bxdescribe\(|fixme\("` → 0 筆；註解掉的測試 → 0 筆；並由 Lint 強制 |
-| 吞錯誤 | 🔧 | 4 處 catch：[App.tsx:46](src/App.tsx#L46) 原為 `catch {}` 靜默吞錯 → 改為 `console.warn`；[App.tsx:89](src/App.tsx#L89)、[App.tsx:127](src/App.tsx#L127) 原本就有 `console.error`＋錯誤狀態 ✅；[App.tsx:234](src/App.tsx#L234) 會漏掉非 Error 的失敗 → 已修正 |
-| 成功情境斷言資料真的改變 | 🔧 | 元件測試以 `stored()` 讀 `localStorage` 斷言寫入值；E2E 以 `page.evaluate` 讀 `localStorage`；規則測試以停用規則的管理者身分讀回，確認他人資料**沒被改動** |
-| 失敗情境斷言特定錯誤 | 🔧 | `permission-denied`、`Firebase 尚未完成設定`、指定的錯誤／提示訊息字串 |
-| CI 在 GitHub 上實際執行 | ❌ | 分支**沒有 push**（推送屬於對外動作，需要你同意）。改以下方「乾淨環境」的同等指令驗證。 |
+| CI workflow | 🔧 | [.github/workflows/ci.yml](.github/workflows/ci.yml)：`lint`、`unit`、`rules`、`e2e` 四個 job |
+| Linter | ✅🔧 | Oxlint；`no-explicit-any`、`no-disabled-tests`、`no-focused-tests`、`no-commented-out-tests` 設為 error |
+| 虛無斷言 | ✅ 0 筆 | `toBeTruthy|toBeFalsy|toBeDefined()|not.toBeNull|expect(true)` |
+| 被跳過的測試 | ✅ 0 筆 | `.skip(`、`.only(`、`.todo(`、`xit(`、註解掉的測試；並由 Lint 強制 |
+| retry 設定 | ✅ | 本機 `retries: 0`；CI 的 `retries: 2` 是原本 [playwright.config.ts](playwright.config.ts) 就有的設定，本次沒有新增 retry，flaky 是從根因修正 |
+| 吞錯誤 | 🔧 | [App.tsx:37](src/App.tsx#L37) 改為 warn＋備份原文；雲端讀取、寫入、備份失敗都有 `console.error`＋狀態訊息；備份區損毀時保留原文（[src/backup.ts:15](src/backup.ts#L15)） |
+| 成功／失敗情境斷言 | 🔧 | 成功：讀回 localStorage／Firestore 的實際值；失敗：`permission-denied`、指定的訊息字串 |
+| **GitHub Actions 實際執行** | ⏳ | 等 PR 開立後觸發；結果連結會補在這裡 |
 
-**乾淨環境實際執行**（`git clone` 本分支到全新目錄 → `npm ci`）：
+### AC-10-2 偶發失敗：根因與修正
+
+| 項目 | 內容 |
+|---|---|
+| 判定 | **是 flaky test**（結果取決於機器速度，不是 App 的 bug） |
+| 根因 | Playwright `clock.install()` 之後，假時間**仍跟著真實時間流動**（官方文件：要呼叫 `pauseAt()` 計時器才會停）。AC-10-2 是「按開始 → 立刻按完成」，兩次點擊之間只要超過 1 秒，`setInterval` 就會觸發，0 秒變成 1 秒，紀錄被存下來。上一輪失敗發生在剛安裝新版瀏覽器後的第一次執行，啟動特別慢。元件測試的 `vi.useFakeTimers({ shouldAdvanceTime: true })` 也是同樣的問題。 |
+| 重現 | 在兩次點擊之間插入 1.5 秒延遲 → E2E 與元件測試都 **100% 失敗** |
+| 修正 | E2E：`install()` 後立刻 `pauseAt()`（[e2e/run-flow.spec.ts:23](e2e/run-flow.spec.ts#L23)）；元件：只偽造 `setInterval`／`clearInterval`／`Date`，時間只在 `tick()` 時前進（[src/App.test.tsx:19](src/App.test.tsx#L19)）。沒有用 retry、skip，也沒有放寬斷言。 |
+| 驗證 | 保留 1.5 秒延遲時：E2E 5／5、元件測試通過 → 移除延遲；整套 E2E 連跑 10 輪 **50／50** 通過 |
+
+### 乾淨環境實際執行（從 GitHub 重新 clone `cb0a639` → `npm ci`）
 
 ```
-$ npm ci                → added 249 packages, found 0 vulnerabilities
-$ npm run build         → tsc -b + vite build：✓ built（含 e2e/、tests/ 型別檢查）
-$ npm test              → Test Files 4 passed (4)   Tests 103 passed (103)
-$ npm run test:rules    → Test Files 1 passed (1)   Tests 6 passed (6)   Script exited successfully (code 0)
-$ npm run test:e2e      → 4 passed
-$ npx oxlint            → Found 0 warnings and 0 errors.（135 rules）
+$ npm ci              → added 249 packages, found 0 vulnerabilities
+$ npm audit           → found 0 vulnerabilities
+$ npm run build       → tsc -b（含 e2e/、tests/）+ vite build：✓ built
+$ npm test            → Test Files 5 passed (5)   Tests 145 passed (145)
+$ npm run test:rules  → Test Files 1 passed (1)   Tests 12 passed (12)   Script exited successfully (code 0)
+$ npm run test:e2e    → 5 passed
+$ npx oxlint          → Found 0 warnings and 0 errors.（18 files, 135 rules）
 ```
 
-第四關升級依賴後又全部重跑一次：build ✓、unit 103／103、rules 6／6、lint 0／0；E2E 第一次跑時有 1 個失敗（AC-10-2，剛裝好新版瀏覽器後第一次執行，錯誤訊息沒擷取到），之後連跑 3 輪共 12／12、AC-10-2 單獨連跑 10／10，都沒再重現。
-
-**環境備註**（不是 repo 的問題）：這台 Windows 的「智慧型應用程式控制」擋掉了 `oxlint.win32-x64-msvc.node`，所以 `npm run lint` 在本機無法執行。Lint 改在 WSL（Ubuntu）用 Linux 版 Node 24、對 repo 複本重新 `npm ci` 後執行，這和 CI（ubuntu-latest）的環境相同。
+**環境備註**（不是 repo 的問題）：
+- 第一次在乾淨 clone 跑 `test:rules` 時失敗：`Port 8080 is not open ... port taken`。佔用 8080 的是本機另一個專案的 Firestore Emulator（`demo-runsync`，11:24 啟動，不是本次審查啟動的），我沒有去關它。改在 clone 副本裡把 port 暫時換成 8085 後通過 12／12，repo 的設定沒有變動。CI 是全新環境，不會遇到這個問題。
+- 這台 Windows 的「智慧型應用程式控制」會擋 oxlint 的原生 binary，所以 Lint 改在 WSL Ubuntu（Linux Node 24、重新 `npm ci`）執行，環境與 CI 相同。
 
 ---
 
-## 4. 綜合裁決（第四關）
+## 4. 綜合裁決（第四關）— ❌ 有 1 項契約問題待決定
 
 | 檢查項 | 結果 | 證據 |
 |---|---|---|
-| API 路由變更 | ✅ 無 | 專案沒有 HTTP 路由 |
-| 資料格式（Firestore 文件／localStorage）欄位 | ✅ 無變更 | `AppData`／`RunRecord` 型別沒有改（[src/data.ts:2-36](src/data.ts#L2)）；`firebase.ts` 沒有改 |
-| 資料行為變更 | ⚠️ 只列出 | 見待人工決定 5-2 |
-| 金額用整數（分） | ❌ 不適用 | 沒有金額。距離用 `number`（公里，浮點），各處已用 `toFixed` 控制顯示，不屬於本規範範圍 |
-| 沒有 `any` | ✅ | `grep -rnE ":\s*any\b|as any|<any>" src e2e tests` → 0 筆；Lint 規則 `no-explicit-any: error` 已強制；測試中的 `vi.fn()` 也補上型別參數 |
-| `npm audit` | ✅ | `found 0 vulnerabilities`（審查前、後皆為 0） |
-| 可安全升級者 | 🔧 | `npm update`（semver 範圍內）：@playwright/test 1.65.1、user-event 14.6.12、plugin-react 6.3.0、firebase 13.3.0、lucide-react 1.73.0、oxlint 1.93.0、vite 8.3.8 |
-| 需大版本升級者 | ⚠️ 只列出 | `@types/node` 24 → 26、`jsdom` 29 → 31（見 5-3） |
+| API 路由 | ✅ 無變更 | 沒有 HTTP 路由 |
+| `appData` 文件格式 | ✅ 無變更 | `AppData`／`RunRecord` 型別未改 |
+| 新增 Firestore collection | 🔧 已核准 | `users/{uid}/backups/{backupId}`（`createdAt`、`source`、`payload`）。依決定 #2「存成另一份 collection」新增，屬於新增、不破壞既有資料；規則只允許本人 create／read（[firestore.rules:10](firestore.rules#L10)） |
+| **既有 bug：Firestore 不接受巢狀陣列** | ❌ **只列出、不修改** | 見下方 |
+| 金額用整數（分） | ❌ 不適用 | 沒有金額 |
+| 沒有 `any` | ✅ | grep 0 筆＋Lint 強制 |
+| `npm audit` | ✅ 0 個漏洞 | 乾淨 clone 實測 |
+| 依賴升級 | ✅ 依決定 #5 | jsdom 維持 29、@types/node 維持 24；其餘上輪已做 semver 範圍內升級 |
+
+### ❌ 既有的破壞性 bug：有 GPS 路線的資料無法同步到 Firestore
+
+- **證據**（Firestore Emulator 實測）：
+  ```
+  empty route: OK
+  route with points: FAILED -> Function setDoc() called with invalid data.
+    Nested arrays are not supported (found in document users/alice/appData/main)
+  ```
+- **影響**：`RunRecord.route` 的型別是 `[number, number][]`（[src/data.ts:8](src/data.ts#L8)），屬於巢狀陣列。在 Firebase 模式下，只要跑過一次有 GPS 路線的跑步，之後**每一次** `saveCloudData` 都會失敗（因為每次都會送出全部紀錄），雲端同步就整個停擺。本機模式不受影響。
+- **為什麼沒修**：修正必須改 Firestore 文件裡 `route` 的格式（例如改成 `[{ lat, lng }]`），屬於資料契約變更，依規則只列出、由你決定。
+- **與本次備份的關係**：雲端備份的 `payload` 存成 JSON 字串，已避開這個限制，所以備份不受影響。
 
 ---
 
-## 4.5 補齊清單（這次新增／修改的檔案）
+## 4.5 補齊清單（本輪新增／修改的檔案）
 
 | 檔案 | 新增／修改 | 原因 |
 |---|---|---|
-| [docs/acceptance-criteria.md](docs/acceptance-criteria.md) | 新增 | 17 個 User Story（使用者提供）＋79 條 GWT AC（AI 草擬，待人工確認） |
-| [src/App.tsx](src/App.tsx) | 修改 | 修正第 2 節表格中 #1～#4、#7～#10 的實作 bug；新增「跑步時間太短」提示 |
-| [src/data.ts](src/data.ts) | 修改 | `normalizeRun` 型別防衛、無效公開範圍改為預設值（#5、#6） |
-| [src/App.test.tsx](src/App.test.tsx) | 新增 | US-01～US-17 元件層級 AC 測試（72 個） |
-| [src/App.firebase.test.tsx](src/App.firebase.test.tsx) | 新增 | Firebase 模式：找不到文件、讀取／寫入失敗、成功同步 |
-| [src/firebase.test.ts](src/firebase.test.ts) | 新增 | Firebase 未設定時的明確錯誤 |
-| [src/data.test.ts](src/data.test.ts) | 修改 | 標上 AC 編號、`toMatchObject` 改為更嚴格的 `toEqual`；新增型別防衛、公開範圍、週起訖邊界 |
-| [src/test/setup.ts](src/test/setup.ts) | 修改 | 補 cleanup、清除 localStorage、還原 timers／mocks |
-| [src/test/helpers.ts](src/test/helpers.ts) | 新增 | 種資料、讀資料、可控的假 GPS |
-| [tests/firestore.rules.test.ts](tests/firestore.rules.test.ts) | 新增 | 以 Emulator 驗證 AC-10-11 權限不足 |
-| [vitest.rules.config.ts](vitest.rules.config.ts) | 新增 | 規則測試用的 Node 環境設定 |
-| [e2e/run-flow.spec.ts](e2e/run-flow.spec.ts) | 新增 | GPS → UI → localStorage → 重新整理的完整資料流 |
-| [firebase.json](firebase.json) | 修改 | 加入 Firestore Emulator 設定（port 8080、關閉 UI） |
-| [package.json](package.json) | 修改 | 新增 `test:rules` script、devDependency `@firebase/rules-unit-testing`。`firebase-tools` 用 `npx` 臨時取用：加進 lockfile 會讓 audit 從 0 變成 14 個 moderate 漏洞 |
-| [package-lock.json](package-lock.json) | 修改 | 上述新依賴＋semver 範圍內的安全升級 |
-| [tsconfig.node.json](tsconfig.node.json) | 修改 | 讓 `e2e/`、`tests/`、`vitest.rules.config.ts` 納入型別檢查 |
-| [.oxlintrc.json](.oxlintrc.json) | 修改 | 禁止 any、skip、only、註解掉的測試 |
-| [.github/workflows/ci.yml](.github/workflows/ci.yml) | 新增 | 原本沒有 CI |
-| `PR_REVIEW_REPORT.md` | 新增 | 本報告 |
+| [docs/acceptance-criteria.md](docs/acceptance-criteria.md) | 修改 | AC-00-1；AC-10-5、10-6、12-3 改寫；新增 AC-10-12～10-17；9 條標記「未排入此次 PR」 |
+| [src/data.ts](src/data.ts) | 修改 | `normalizeAppDataWithReport`：修復／排除並回報原始內容；`formatPace` 從 App 移出以便單元測試 |
+| [src/backup.ts](src/backup.ts) | 新增 | 本機備份區、同批去重、備份區損毀時保留原文、匯出檔 |
+| [src/App.tsx](src/App.tsx) | 修改 | 先備份再覆寫（本機與雲端）、雲端備份失敗時暫停同步、匯出備份按鈕 |
+| [src/firebase.ts](src/firebase.ts) | 修改 | `backupCloudData` |
+| [firestore.rules](firestore.rules) | 修改 | `backups` collection：本人 create／read，禁止 update／delete |
+| [src/backup.test.ts](src/backup.test.ts) | 新增 | AC-10-13、10-16 |
+| [src/data.test.ts](src/data.test.ts) | 修改 | AC-10-6、10-12、`formatPace` |
+| [src/App.test.tsx](src/App.test.tsx) | 修改 | AC-10-5、10-13、10-16、12-3；時鐘 flaky 修正 |
+| [src/App.firebase.test.tsx](src/App.firebase.test.tsx) | 修改 | AC-10-14、10-15 |
+| [src/firebase.test.ts](src/firebase.test.ts) | 修改 | `backupCloudData` 未設定時的錯誤 |
+| [tests/firestore.rules.test.ts](tests/firestore.rules.test.ts) | 修改 | AC-10-17（6 個） |
+| [e2e/run-flow.spec.ts](e2e/run-flow.spec.ts) | 修改 | `freezeClock` 修正 flaky；新增備份／修復／匯出流程 |
+| [e2e/smoke.spec.ts](e2e/smoke.spec.ts) | 修改 | 改名對應 AC-00-1 |
+| `PR_REVIEW_REPORT.md` | 修改 | 本報告 |
+
+前一輪的檔案清單：CI workflow、Oxlint 規則、測試基礎設施、規則測試設定等（見 commit `8bc613b`、`4ff95a1`、`f3aaa53`）。
 
 ---
 
 ## 5. 待人工決定
 
-### 5-1 AI 草擬的 AC（79 條）
-[docs/acceptance-criteria.md](docs/acceptance-criteria.md) 裡所有 AC 的狀態都是「AI 草擬，待人工確認」。請特別確認以下這些**為了修實作而定下的需求**：
-- **AC-10-2**：0 秒的跑步不存檔（是否要改成「少於 N 秒」）
-- **AC-08-1／AC-10-1**：配速＝顯示的時間 ÷ 顯示的距離，四捨五入到秒
-- **AC-10-6**：型別錯誤的紀錄直接排除（見 5-2）
-- **AC-13-1**：紀錄一律依日期由新到舊排序
-- **AC-01-2／AC-01-3**：目標越高、經驗越多，課表總量不可越低
-
-### 5-2 資料行為變更（沒有改格式，但會影響既有資料）
-- `normalizeAppData` 現在會**排除**型別錯誤的跑步紀錄。下一次存檔時，這些紀錄會從 `localStorage`／Firestore 中**永久消失**。如果線上資料可能有歷史髒資料，請決定要「排除」、「修復」（例如把字串 `"5"` 轉成數字），還是「先備份再排除」。
-- 新紀錄的配速字串可能和舊算法差 1 秒（只影響新紀錄，舊紀錄不變）。
-
-### 5-3 需要大版本升級的套件
-| 套件 | 目前 | 最新 | 建議 |
-|---|---|---|---|
-| `@types/node` | 24.19.2 | 26.6.6 | **不建議升**：執行環境是 Node 24（CI 也是），型別應該和執行環境一致 |
-| `jsdom` | 29.1.1 | 31.0.1 | 可以另開 PR 升級並跑完整測試；本 PR 不動 |
-
-### 5-4 對不到 AC 的測試
-- [e2e/smoke.spec.ts:3](e2e/smoke.spec.ts#L3)：首頁是否顯示「本機模式」、能不能切到跑步紀錄。**未刪除**。建議保留當冒煙測試，並補一條「本機模式下顯示『本機模式』」的 AC 來對應；如果要刪，請告訴我。
-
-### 5-5 功能缺口（User Story 有提到，但程式完全沒有實作）
-| AC | 缺少的功能 | 備註 |
+| # | 事項 | 狀態 |
 |---|---|---|
-| AC-02-4 | 回報「完成情況」 | 課表上的完成勾勾寫死在週一、週二 |
-| AC-03-2、AC-03-3 | 今日訓練和課表連動、休息日顯示 | 「今日訓練」寫死為輕鬆跑 4 km；課表設定也沒有保存 |
-| AC-07-5 | 查看挑戰中每位好友的進度 | 需要共享後端；README 說明好友功能目前是示範資料 |
-| AC-13-6 | 紀錄詳情顯示實際路線 | `route` 有存，但詳情只顯示裝飾用圖示 |
-| AC-14-4 | 下一個成就的進度 | 只有已解鎖／未解鎖 |
-| AC-15-4 | 刪除日誌 | 只能刪除整筆紀錄 |
-| AC-15-5 | 日誌照片 | **需要新增資料欄位，屬於 Firestore 文件格式（契約）變更** |
-| AC-17-5 | 產生年度成果卡片（圖片） | 目前只分享文字 |
+| 5-1 | **86 條 AC 的人工確認**（決定 #7） | ⏳ 組員確認中；完成後通知我移除「AI 草擬，待人工確認」。請特別確認本輪新增的 AC-10-6 修復範圍（例如「缺 id 時補新 id」、「route 只保留合法座標點」）以及 AC-10-14「雲端備份成功後自動把修正後的資料同步回雲端」 |
+| 5-2 | **Firestore 巢狀陣列 bug**（第 4 節） | ❌ 待決定：是否把 `route` 改成 `[{ lat, lng }]` 或其他格式？要另外處理舊資料遷移嗎？ |
+| 5-3 | GitHub Actions 結果 | ⏳ 需要你完成 `gh auth login` 後由我開 PR，或你自行開 PR |
+| 5-4 | 9 條功能缺口 | ✅ 已決定：未排入此次 PR |
+| 5-5 | jsdom／@types/node | ✅ 已決定：不升級 |
+| 5-6 | 多餘測試 | ✅ 已決定：smoke 保留並對應 AC-00-1 |
 
-### 5-6 其他觀察（沒有對應的 AC，所以本次沒改）
-- 寫入 `localStorage` 的 `useEffect`（[src/App.tsx:78](src/App.tsx#L78)）沒有處理容量不足（QuotaExceeded）的例外，路線點越存越多時可能讓整個 App 崩潰。
-- Firebase 模式下，雲端資料載入完成前（`cloudReady=false`）做的修改**不會同步上雲**，而且雲端資料載入後會用 `{...current, ...cloudData}` 蓋掉這些修改。
+其他觀察（沒有對應的 AC，本次沒改）：
+- 寫入 `localStorage` 時沒有處理容量不足（QuotaExceeded），路線點累積多了可能讓 App 崩潰（[src/App.tsx:84](src/App.tsx#L84)）。
+- Firebase 模式下，雲端資料載入完成前做的修改不會同步上雲，載入後還可能被雲端資料蓋掉。
 
 ---
 
 ## 6. 合併裁決：**[Request Changes]**
 
-自動化檢查已全部通過，但第 5 節還有事項沒處理，所以不能 Approve。合併前請完成下列事項：
+本機與乾淨環境的檢查已全部通過，但還有未處理的「待人工決定」，所以不能 Approve：
 
-1. **確認 AC**：逐條確認 [docs/acceptance-criteria.md](docs/acceptance-criteria.md)，把狀態改成「已確認」；5-1 列出的 5 條需求要明確同意或修改。如果你修改了 AC，對應的測試要跟著改，再跑一次 `npm test`。
-2. **決定髒資料的處理方式**（5-2）：「排除」、「修復」或「先備份再排除」選一種；如果不是「排除」，要修改 [src/data.ts:90](src/data.ts#L90) 並補測試。
-3. **決定 9 條功能缺口的範圍**（5-5）：要在這個 PR 補做、另開 issue／PR，還是從 User Story 裡移除。**AC-15-5 照片牽涉 Firestore 文件格式變更，需要你明確核准。**
-4. **處理 [e2e/smoke.spec.ts](e2e/smoke.spec.ts)**（5-4）：保留並補一條 AC，或同意刪除。
-5. **Push 分支並開 PR**，確認 GitHub Actions 的 `lint`、`unit`、`rules`、`e2e` 四個 job 全部是綠燈（本地乾淨環境已驗證，但 GitHub 上還沒有實際跑過）。
-6. （建議，不阻擋合併）另開 PR 處理 `jsdom` 31 升級，以及 5-6 的兩個風險。
+1. **完成 AC 人工確認**（5-1）：組員逐條確認 [docs/acceptance-criteria.md](docs/acceptance-criteria.md)，通知我後移除「AI 草擬」標註。如果 AC 有修改，我會同步調整測試並重跑。
+2. **決定 `route` 的 Firestore 格式**（5-2）：選定格式後另開 PR（或在這個 PR 處理），要包含舊資料遷移與一條「有路線的紀錄可以同步到 Firestore」的 AC 及 Emulator 測試。
+3. **確認 GitHub Actions 全綠**（5-3）：PR 開立後，`lint`、`unit`、`rules`、`e2e` 四個 job 都要通過。
