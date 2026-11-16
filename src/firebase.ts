@@ -1,3 +1,4 @@
+import type { BackupEntry } from './backup'
 import type { AppData } from './data'
 
 const config = {
@@ -28,15 +29,35 @@ function getFirebaseServices() {
   return servicesPromise
 }
 
-async function userDataDocument() {
+async function currentUser() {
   if (!firebaseEnabled) throw new Error('Firebase 尚未完成設定')
   const { auth, db } = await getFirebaseServices()
   const { signInAnonymously } = await import('firebase/auth')
-  const { doc } = await import('firebase/firestore/lite')
   const credential = auth.currentUser ? null : await signInAnonymously(auth)
   const user = credential?.user ?? auth.currentUser
   if (!user) throw new Error('Firebase 使用者驗證失敗')
-  return doc(db, 'users', user.uid, 'appData', 'main')
+  return { db, uid: user.uid }
+}
+
+async function userDataDocument() {
+  const { db, uid } = await currentUser()
+  const { doc } = await import('firebase/firestore/lite')
+  return doc(db, 'users', uid, 'appData', 'main')
+}
+
+/**
+ * 把異常紀錄的原始內容備份到 users/{uid}/backups/{backupId}（AC-10-14）。
+ * 原始內容可能含 Firestore 不支援的值（例如巢狀陣列、undefined），因此以 JSON 字串保存。
+ * 規則只允許新增、不允許修改或刪除（AC-10-17）。
+ */
+export async function backupCloudData(entry: BackupEntry) {
+  const { db, uid } = await currentUser()
+  const { doc, setDoc } = await import('firebase/firestore/lite')
+  await setDoc(doc(db, 'users', uid, 'backups', entry.id), {
+    createdAt: entry.createdAt,
+    source: entry.source,
+    payload: JSON.stringify(entry.issues),
+  })
 }
 
 export async function loadCloudData(): Promise<Partial<AppData> | null> {

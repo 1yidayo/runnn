@@ -16,3 +16,10 @@ describe('firebase（未設定環境變數）', () => {
     await expect(saveCloudData(createInitialData())).rejects.toThrow('Firebase 尚未完成設定')
   })
 })
+
+describe('backupCloudData（未設定環境變數）', () => {
+  it('AC-10-15: 未設定時寫入雲端備份以「Firebase 尚未完成設定」拒絕', async () => {
+    const { backupCloudData } = await import('./firebase')
+    await expect(backupCloudData({ id: 'b1', createdAt: '2026-11-16T00:00:00.000Z', source: 'cloud', issues: [] })).rejects.toThrow('Firebase 尚未完成設定')
+  })
+})

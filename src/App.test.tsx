@@ -10,9 +10,15 @@ import { STORAGE_KEY, makeRun, mockGeolocation, removeGeolocation, seed, stored 
 const nav = (label: string) =>
   within(screen.getByRole('navigation', { name: '主要導覽' })).getByRole('button', { name: new RegExp(`^${label}`) })
 
+/**
+ * 只偽造 App 跑步計時用到的 setInterval / clearInterval / Date，假時間只在測試呼叫 tick() 時前進。
+ * - 不可使用 shouldAdvanceTime：它讓假時間跟著真實時間流動，結果會取決於機器速度
+ *   （AC-10-2 在慢速環境下 0 秒變成 1 秒，即先前的 flaky 失敗）。
+ * - 不偽造 setTimeout / setImmediate：React 排程器與 user-event 依賴它們，偽造會讓測試卡死。
+ */
 function setupTimers() {
-  vi.useFakeTimers({ shouldAdvanceTime: true })
-  return userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+  return userEvent.setup()
 }
 
 const tick = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
@@ -655,7 +661,7 @@ describe('US-08 即時定位紀錄 / US-09 暫停與繼續 / US-10 儲存跑步�
     expect(screen.getByText('00:00:42')).toBeInTheDocument()
   })
 
-  it('AC-10-5: 保存的資料不是合法 JSON 時使用預設資料、不崩潰，並留下警告', () => {
+  it('AC-10-5: 保存的資料不是合法 JSON 時先備份原文，再使用預設資料、不崩潰，並留下警告', () => {
     localStorage.setItem(STORAGE_KEY, '{not valid json')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
@@ -665,6 +671,93 @@ describe('US-08 即時定位紀錄 / US-09 暫停與繼續 / US-10 儲存跑步�
     expect(warn).toHaveBeenCalledTimes(1)
     expect(String(warn.mock.calls[0][0])).toContain('本機資料')
     expect(stored().runs).toHaveLength(createInitialData().runs.length)
+    const backups = JSON.parse(localStorage.getItem('runnn-backups') ?? '[]')
+    expect(backups).toHaveLength(1)
+    expect(backups[0].issues).toEqual([{ status: 'rejected', original: '{not valid json', problems: [expect.stringContaining('JSON')] }])
+  })
+})
+
+// ---------------------------------------------------------------------------
+describe('US-10 舊紀錄備份 → 修復 → 排除', () => {
+  const rawWithIssues = () => ({
+    profile: { name: '跑者', avatar: '跑', bio: '' },
+    runs: [
+      makeRun({ id: 'ok', distance: 3 }),
+      { ...makeRun({ id: 'fixable' }), distance: '5' },
+      { ...makeRun({ id: 'broken' }), distance: -1 },
+    ],
+  })
+
+  it('AC-10-13: 開啟 App 時，先把原始紀錄備份到 runnn-backups，再覆寫本機資料', () => {
+    const raw = rawWithIssues()
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(raw))
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+
+    render(<App />)
+
+    const keys = setItem.mock.calls.map(([key]) => key)
+    expect(keys.indexOf('runnn-backups')).toBeGreaterThanOrEqual(0)
+    expect(keys.indexOf('runnn-backups')).toBeLessThan(keys.indexOf(STORAGE_KEY))
+
+    const backups = JSON.parse(localStorage.getItem('runnn-backups') ?? '[]')
+    expect(backups).toHaveLength(1)
+    expect(backups[0].source).toBe('local')
+    expect(backups[0].issues.map((issue: { status: string; original: unknown }) => [issue.status, issue.original])).toEqual([
+      ['repaired', raw.runs[1]],
+      ['rejected', raw.runs[2]],
+    ])
+
+    expect(stored().runs.map((run) => [run.id, run.distance])).toEqual([['ok', 3], ['fixable', 5]])
+  })
+
+  it('AC-10-13: 同一批異常資料重複開啟 App 不會重複備份', () => {
+    const raw = JSON.stringify(rawWithIssues())
+    localStorage.setItem(STORAGE_KEY, raw)
+    const first = render(<App />)
+    first.unmount()
+    localStorage.setItem(STORAGE_KEY, raw)
+    render(<App />)
+
+    expect(JSON.parse(localStorage.getItem('runnn-backups') ?? '[]')).toHaveLength(1)
+  })
+
+  it('AC-10-13: 資料沒有異常時不建立備份', () => {
+    seed({ runs: [makeRun({ id: 'ok' })] })
+    render(<App />)
+    expect(localStorage.getItem('runnn-backups')).toBeNull()
+  })
+
+  it('AC-10-16: 在個人檔案匯出備份，下載含原始內容的 JSON 檔', async () => {
+    const raw = rawWithIssues()
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(raw))
+    const blobs: Blob[] = []
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn<(blob: Blob) => string>((blob) => { blobs.push(blob); return 'blob:runnn-test' }) })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn<(url: string) => void>() })
+    const downloads: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download) })
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(nav('個人檔案'))
+    await user.click(screen.getByRole('button', { name: /匯出資料備份/ }))
+
+    expect(downloads).toHaveLength(1)
+    expect(downloads[0]).toMatch(/^runnn-backup-\d{8}-\d{4}\.json$/)
+    const exported = JSON.parse(await blobs[0].text())
+    expect(exported.backups).toEqual(JSON.parse(localStorage.getItem('runnn-backups') ?? '[]'))
+    expect(exported.backups[0].issues[1].original).toEqual(raw.runs[2])
+  })
+
+  it('AC-10-16: 沒有任何備份時提示，不下載', async () => {
+    seed()
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(nav('個人檔案'))
+    await user.click(screen.getByRole('button', { name: /匯出資料備份/ }))
+
+    expect(alert).toHaveBeenCalledWith('目前沒有任何資料備份。')
+    expect(click).not.toHaveBeenCalled()
   })
 })
 
@@ -756,16 +849,21 @@ describe('US-12 個人運動統計', () => {
     expect(tile('運動時間')).toBe('0h')
   })
 
-  it('AC-12-3: 型別錯誤的紀錄被排除，統計數字正確且不崩潰', async () => {
+  it('AC-12-3: 可修復的紀錄修復後計入、無法修復的不計入，統計正確且不崩潰', async () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      runs: [makeRun({ id: 'ok', distance: 3, duration: 3600 }), { ...makeRun({ id: 'bad' }), distance: '5' }],
+      runs: [
+        makeRun({ id: 'ok', distance: 3, duration: 3600 }),
+        { ...makeRun({ id: 'string-distance', duration: 1800 }), distance: '5' },
+        { ...makeRun({ id: 'negative' }), distance: -1 },
+      ],
     }))
     const user = userEvent.setup()
     render(<App />)
     await user.click(nav('個人檔案'))
 
-    expect(tile('累積距離')).toBe('3.0km')
-    expect(tile('跑步次數')).toBe('1')
+    expect(tile('累積距離')).toBe('8.0km')
+    expect(tile('跑步次數')).toBe('2')
+    expect(tile('運動時間')).toBe('1h')
   })
 
   it('AC-12-5: 本週超過 20 km 時顯示達成，進度條為 100%', () => {

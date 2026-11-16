@@ -15,6 +15,17 @@ const nav = (page: Page, label: string) =>
 const metric = (page: Page, label: string) =>
   page.locator('.run-metrics > div').filter({ has: page.getByText(label, { exact: true }) }).locator('strong')
 
+/**
+ * 安裝假時鐘並立即暫停。只呼叫 clock.install() 時，假時間仍會跟著真實時間流動，
+ * 計時器（setInterval）會依機器速度觸發，造成「慢速環境下 0 秒變成 1 秒」的 flaky 結果。
+ * 暫停後，時間只會在測試明確呼叫 clock.runFor() 時前進。
+ */
+async function freezeClock(page: Page) {
+  const start = new Date(2026, 10, 18, 9, 0, 0)
+  await page.clock.install({ time: start })
+  await page.clock.pauseAt(start)
+}
+
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await page.evaluate(() => localStorage.clear())
@@ -23,7 +34,7 @@ test.beforeEach(async ({ page }) => {
 test('AC-08-1 / AC-10-1 / AC-10-4: GPS 跑步完成後寫入資料，重新整理後仍存在', async ({ page, context }) => {
   await context.grantPermissions(['geolocation'])
   await context.setGeolocation({ latitude: 25.0, longitude: 121.5 })
-  await page.clock.install()
+  await freezeClock(page)
   await page.reload()
   const before = await readStorage(page)
   expect(before?.runs).toHaveLength(5)
@@ -64,7 +75,7 @@ test('AC-08-1 / AC-10-1 / AC-10-4: GPS 跑步完成後寫入資料，重新整�
 
 test('AC-10-2: 0 秒就完成時不寫入任何紀錄', async ({ page, context }) => {
   await context.grantPermissions(['geolocation'])
-  await page.clock.install()
+  await freezeClock(page)
   await page.reload()
 
   await page.getByRole('button', { name: /開始今日訓練/ }).click()
@@ -99,4 +110,37 @@ test('AC-15-1 / AC-05-2 / AC-05-3: 寫日誌、設為私人後分享被擋，重
   await page.reload()
   await nav(page, '跑步紀錄').click()
   await expect(page.getByText('「E2E 心得」')).toBeVisible()
+})
+
+test('AC-10-13 / AC-10-6 / AC-10-12 / AC-10-16: 舊紀錄先備份、可修復者修復、修不好者排除，並可匯出備份檔', async ({ page }) => {
+  const legacy = {
+    runs: [
+      { id: 'ok', date: '2026-11-10T08:00:00.000Z', distance: 3, duration: 1200, pace: '6\'40"' },
+      { id: 'fixable', date: '2026-11-09T08:00:00.000Z', distance: '5', duration: '1800', pace: '6\'00"' },
+      { id: 'broken', date: 'not-a-date', distance: 4, duration: 1500, pace: '6\'15"' },
+    ],
+  }
+  await page.evaluate((raw) => localStorage.setItem('runnn-data', JSON.stringify(raw)), legacy)
+  await page.reload()
+
+  const backups = await page.evaluate(() => JSON.parse(localStorage.getItem('runnn-backups') ?? '[]') as { source: string; issues: { status: string; original: unknown }[] }[])
+  expect(backups).toHaveLength(1)
+  expect(backups[0].source).toBe('local')
+  expect(backups[0].issues.map((issue) => [issue.status, issue.original])).toEqual([
+    ['repaired', legacy.runs[1]],
+    ['rejected', legacy.runs[2]],
+  ])
+  const saved = await readStorage(page)
+  expect(saved?.runs.map((run) => [run.id, run.distance, run.duration])).toEqual([['ok', 3, 1200], ['fixable', 5, 1800]])
+
+  await page.reload()
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('runnn-backups') ?? '[]').length)).toBe(1)
+
+  await nav(page, '個人檔案').click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: /匯出資料備份/ }).click()
+  const file = await download
+  expect(file.suggestedFilename()).toMatch(/^runnn-backup-\d{8}-\d{4}\.json$/)
+  const content = JSON.parse(await (await file.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString('utf8')))
+  expect(content.backups).toEqual(backups)
 })

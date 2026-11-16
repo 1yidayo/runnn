@@ -6,7 +6,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing'
-import { doc, getDoc, setDoc } from 'firebase/firestore'
+import { deleteDoc, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 // AC-10-11：雲端資料只有本人可以讀寫；他人與未登入者一律被拒絕。
@@ -14,6 +14,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 let env: RulesTestEnvironment
 const userDoc = (uid: string) => `users/${uid}/appData/main`
+const backupDoc = (uid: string, id: string) => `users/${uid}/backups/${id}`
+const backup = { createdAt: '2026-11-16T00:00:00.000Z', source: 'cloud', payload: '[]' }
 
 beforeAll(async () => {
   env = await initializeTestEnvironment({
@@ -26,6 +28,8 @@ beforeEach(async () => {
   await env.clearFirestore()
   await env.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), userDoc('bob')), { profile: { name: 'Bob' } })
+    await setDoc(doc(context.firestore(), backupDoc('alice', 'existing')), backup)
+    await setDoc(doc(context.firestore(), backupDoc('bob', 'existing')), backup)
   })
 })
 
@@ -74,5 +78,44 @@ describe('AC-10-11 Firestore 規則：只有本人可以讀寫自己的資料', 
     const alice = env.authenticatedContext('alice').firestore()
     const error = await assertFails(setDoc(doc(alice, 'users/alice'), { anything: true }))
     expect(error.code).toBe('permission-denied')
+  })
+})
+
+describe('AC-10-17 Firestore 規則：備份只有本人能新增與讀取，任何人都不能修改或刪除', () => {
+  it('本人可以新增自己的備份並讀回', async () => {
+    const alice = env.authenticatedContext('alice').firestore()
+    await assertSucceeds(setDoc(doc(alice, backupDoc('alice', 'new-backup')), backup))
+    const snapshot = await assertSucceeds(getDoc(doc(alice, backupDoc('alice', 'new-backup'))))
+    expect(snapshot.data()).toEqual(backup)
+  })
+
+  it('本人不能修改已存在的備份', async () => {
+    const alice = env.authenticatedContext('alice').firestore()
+    const error = await assertFails(updateDoc(doc(alice, backupDoc('alice', 'existing')), { payload: 'tampered' }))
+    expect(error.code).toBe('permission-denied')
+  })
+
+  it('本人不能以 setDoc 覆寫已存在的備份', async () => {
+    const alice = env.authenticatedContext('alice').firestore()
+    const error = await assertFails(setDoc(doc(alice, backupDoc('alice', 'existing')), { ...backup, payload: 'tampered' }))
+    expect(error.code).toBe('permission-denied')
+  })
+
+  it('本人不能刪除備份', async () => {
+    const alice = env.authenticatedContext('alice').firestore()
+    const error = await assertFails(deleteDoc(doc(alice, backupDoc('alice', 'existing'))))
+    expect(error.code).toBe('permission-denied')
+  })
+
+  it('他人不能讀取或新增別人的備份', async () => {
+    const alice = env.authenticatedContext('alice').firestore()
+    expect((await assertFails(getDoc(doc(alice, backupDoc('bob', 'existing'))))).code).toBe('permission-denied')
+    expect((await assertFails(setDoc(doc(alice, backupDoc('bob', 'planted')), backup))).code).toBe('permission-denied')
+  })
+
+  it('未登入者不能讀取或新增任何備份', async () => {
+    const guest = env.unauthenticatedContext().firestore()
+    expect((await assertFails(getDoc(doc(guest, backupDoc('bob', 'existing'))))).code).toBe('permission-denied')
+    expect((await assertFails(setDoc(doc(guest, backupDoc('bob', 'planted')), backup))).code).toBe('permission-denied')
   })
 })

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test('opens the dashboard in local mode and navigates to run history', async ({ page }) => {
+test('AC-00-1: App 能正常啟動並顯示首頁（本機模式），可切換到跑步紀錄', async ({ page }) => {
   await page.goto('/')
 
   await expect(page.getByRole('heading', { name: /早安，跑者/ })).toBeVisible()

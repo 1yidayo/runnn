@@ -9,12 +9,14 @@ import { makeRun, seed, stored } from './test/helpers'
 const cloud = vi.hoisted(() => ({
   loadCloudData: vi.fn<typeof FirebaseModule.loadCloudData>(),
   saveCloudData: vi.fn<typeof FirebaseModule.saveCloudData>(),
+  backupCloudData: vi.fn<typeof FirebaseModule.backupCloudData>(),
 }))
 
 vi.mock('./firebase', () => ({
   firebaseEnabled: true,
   loadCloudData: cloud.loadCloudData,
   saveCloudData: cloud.saveCloudData,
+  backupCloudData: cloud.backupCloudData,
 }))
 
 const status = () => document.querySelector('.sync-status') as HTMLElement
@@ -89,5 +91,72 @@ describe('US-10 儲存跑步成果（Firebase 模式）', () => {
     await waitFor(() => expect(status()).toHaveTextContent('已同步 Firebase'))
     expect(cloud.saveCloudData).toHaveBeenCalledTimes(1)
     expect(cloud.saveCloudData.mock.calls[0][0]).toEqual(stored())
+  })
+})
+
+describe('US-10 雲端資料異常時：先備份到 backups collection，再允許同步', () => {
+  const cloudWithIssues = () => ({
+    runs: [
+      makeRun({ id: 'ok', distance: 3 }),
+      { ...makeRun({ id: 'fixable' }), distance: '5' },
+      { ...makeRun({ id: 'broken' }), date: 'not-a-date' },
+    ],
+  })
+
+  it('AC-10-14: 雲端資料有異常時先寫入雲端與本機備份，成功後才把修正後的資料同步回雲端', async () => {
+    seed()
+    const raw = cloudWithIssues()
+    cloud.loadCloudData.mockResolvedValue(raw as unknown as Awaited<ReturnType<typeof FirebaseModule.loadCloudData>>)
+    cloud.backupCloudData.mockResolvedValue(undefined)
+    cloud.saveCloudData.mockResolvedValue(undefined)
+    render(<App />)
+
+    await waitFor(() => expect(status()).toHaveTextContent('已同步 Firebase'))
+    expect(cloud.backupCloudData).toHaveBeenCalledTimes(1)
+    const entry = cloud.backupCloudData.mock.calls[0][0]
+    expect(entry.source).toBe('cloud')
+    expect(entry.issues.map((issue) => [issue.status, issue.original])).toEqual([
+      ['repaired', raw.runs[1]],
+      ['rejected', raw.runs[2]],
+    ])
+    expect(JSON.parse(localStorage.getItem('runnn-backups') ?? '[]')).toEqual([entry])
+
+    expect(cloud.saveCloudData).toHaveBeenCalledTimes(1)
+    expect(cloud.backupCloudData.mock.invocationCallOrder[0]).toBeLessThan(cloud.saveCloudData.mock.invocationCallOrder[0])
+    const synced = cloud.saveCloudData.mock.calls[0][0]
+    expect(synced.runs.map((run) => [run.id, run.distance])).toEqual([['ok', 3], ['fixable', 5]])
+    expect(stored().runs.map((run) => [run.id, run.distance])).toEqual([['ok', 3], ['fixable', 5]])
+  })
+
+  it('AC-10-14: 雲端資料沒有異常時不建立備份', async () => {
+    seed()
+    cloud.loadCloudData.mockResolvedValue({ runs: [makeRun({ id: 'ok' })] })
+    render(<App />)
+
+    await waitFor(() => expect(status()).toHaveTextContent('已連線 Firebase'))
+    expect(cloud.backupCloudData).not.toHaveBeenCalled()
+    expect(localStorage.getItem('runnn-backups')).toBeNull()
+  })
+
+  it('AC-10-15: 雲端備份失敗時暫停雲端同步，本機仍可使用且本機備份已保存', async () => {
+    seed()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    cloud.loadCloudData.mockResolvedValue(cloudWithIssues() as unknown as Awaited<ReturnType<typeof FirebaseModule.loadCloudData>>)
+    cloud.backupCloudData.mockRejectedValue(new Error('permission-denied'))
+    cloud.saveCloudData.mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await waitFor(() => expect(status()).toHaveTextContent('雲端備份失敗，已暫停雲端同步'))
+    expect(status()).toHaveClass('sync-error')
+    expect(error).toHaveBeenCalledWith('Firebase 備份失敗', expect.any(Error))
+    expect(JSON.parse(localStorage.getItem('runnn-backups') ?? '[]')).toHaveLength(1)
+
+    await user.click(nav('個人檔案'))
+    await user.click(screen.getByRole('button', { name: '🌱' }))
+
+    expect(stored().profile.avatar).toBe('🌱')
+    expect(cloud.saveCloudData).not.toHaveBeenCalled()
+    expect(status()).toHaveTextContent('雲端備份失敗，已暫停雲端同步')
   })
 })

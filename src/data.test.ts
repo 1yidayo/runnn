@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createInitialData, normalizeAppData, weeklyDistance } from './data'
+import { createInitialData, formatPace, normalizeAppData, normalizeAppDataWithReport, weeklyDistance } from './data'
 import { makeRun } from './test/helpers'
 
 describe('normalizeAppData', () => {
@@ -47,23 +47,87 @@ describe('normalizeAppData', () => {
     expect(normalizeAppData({ runs: [] }).runs).toEqual([])
   })
 
-  describe('AC-10-6: 型別防衛 — 排除欄位缺漏或型別錯誤的跑步紀錄', () => {
+  describe('AC-10-6: 可無損轉換的型別錯誤 → 修復後保留', () => {
+    const base = () => makeRun({ id: 'r1', date: '2026-11-09T08:00:00.000Z', distance: 5, duration: 1800, pace: '6\'00"' })
+    const normalize = (run: unknown) => normalizeAppDataWithReport({ runs: [run] } as unknown as Parameters<typeof normalizeAppData>[0])
+
+    it.each([
+      ['distance 是數字字串', { distance: '5' }, { distance: 5 }],
+      ['distance 是前後有空白的數字字串', { distance: ' 5.25 ' }, { distance: 5.25 }],
+      ['duration 是數字字串', { duration: '1800' }, { duration: 1800 }],
+      ['date 是毫秒時間戳記', { date: Date.UTC(2026, 10, 9, 8) }, { date: '2026-11-09T08:00:00.000Z' }],
+      ['pace 缺漏', { pace: undefined }, { pace: '6\'00"' }],
+      ['pace 不是字串', { pace: 360 }, { pace: '6\'00"' }],
+      ['route 不是陣列', { route: 'oops' }, { route: [] }],
+      ['route 內含非座標的元素（保留合法座標點）', { route: [[25, 121.5], 'x', [25.1], [25.2, 121.6]] }, { route: [[25, 121.5], [25.2, 121.6]] }],
+      ['mood 不是字串', { mood: 3 }, { mood: '' }],
+      ['note 不是字串', { note: { text: 'x' } }, { note: '' }],
+      ['visibility 為無效值', { visibility: 'everyone' }, { visibility: 'friends' }],
+    ])('%s：修復並回報為 repaired', (_label, patch, expected) => {
+      const original = { ...base(), ...patch }
+      const { data, issues } = normalize(original)
+
+      expect(data.runs).toHaveLength(1)
+      expect(data.runs[0]).toEqual({ ...base(), ...expected })
+      expect(issues).toHaveLength(1)
+      expect(issues[0].status).toBe('repaired')
+      expect(issues[0].original).toEqual(original)
+      expect(issues[0].problems.length).toBeGreaterThan(0)
+    })
+
+    it('缺少 id：補上新的 id，其餘欄位保持原值', () => {
+      const original = { ...base(), id: undefined }
+      const { data, issues } = normalize(original)
+
+      expect(data.runs[0].id).toMatch(/^repaired-.+/)
+      expect({ ...data.runs[0], id: 'x' }).toEqual({ ...base(), id: 'x' })
+      expect(issues[0]).toMatchObject({ status: 'repaired', original })
+    })
+
+    it('正確的紀錄不會被回報', () => {
+      expect(normalize(base()).issues).toEqual([])
+    })
+
+    it('舊版缺少選填欄位（AC-10-7 相容）不算異常，不觸發備份', () => {
+      const legacy = { id: 'r1', date: '2026-11-09T08:00:00.000Z', distance: 5, duration: 1800, pace: '6\'00"' }
+      expect(normalize(legacy).issues).toEqual([])
+    })
+
+    it('distance 為 0 是合法邊界值（沒有 GPS 只計時），不算異常', () => {
+      const { data, issues } = normalize(makeRun({ id: 'zero', distance: 0, duration: 60, pace: '--' }))
+      expect(data.runs.map((run) => run.id)).toEqual(['zero'])
+      expect(issues).toEqual([])
+    })
+  })
+
+  describe('AC-10-12: 無法得知正確值 → 排除並回報為 rejected', () => {
     const valid = makeRun({ id: 'valid', distance: 3, duration: 900 })
 
     it.each([
-      ['distance 是字串', { distance: '5' }],
       ['distance 是負數', { distance: -1 }],
       ['distance 是 NaN', { distance: Number.NaN }],
       ['distance 是 Infinity', { distance: Number.POSITIVE_INFINITY }],
+      ['distance 是非數字字串', { distance: '五公里' }],
+      ['distance 是空字串', { distance: '' }],
+      ['distance 是負數字串', { distance: '-3' }],
       ['duration 是負數', { duration: -10 }],
-      ['duration 是字串', { duration: '1800' }],
-      ['缺少 id', { id: undefined }],
+      ['duration 是非數字字串', { duration: 'abc' }],
       ['date 無法解析', { date: 'not-a-date' }],
-    ])('%s 的紀錄被排除，有效紀錄保留', (_label, patch) => {
+      ['date 缺漏', { date: undefined }],
+    ])('%s：排除，有效紀錄保留', (_label, patch) => {
       const invalid = { ...makeRun({ id: 'invalid' }), ...patch }
-      const data = normalizeAppData({ runs: [invalid, valid] } as unknown as Parameters<typeof normalizeAppData>[0])
+      const { data, issues } = normalizeAppDataWithReport({ runs: [invalid, valid] } as unknown as Parameters<typeof normalizeAppData>[0])
 
       expect(data.runs.map((run) => run.id)).toEqual(['valid'])
+      expect(issues).toHaveLength(1)
+      expect(issues[0]).toMatchObject({ status: 'rejected', original: invalid })
+      expect(issues[0].problems.length).toBeGreaterThan(0)
+    })
+
+    it('紀錄本身不是物件（null、數字）時排除並回報原始值', () => {
+      const { data, issues } = normalizeAppDataWithReport({ runs: [null, 42, valid] } as unknown as Parameters<typeof normalizeAppData>[0])
+      expect(data.runs.map((run) => run.id)).toEqual(['valid'])
+      expect(issues.map((issue) => [issue.status, issue.original])).toEqual([['rejected', null], ['rejected', 42]])
     })
 
     it('runs 不是陣列時改用預設資料', () => {
@@ -71,14 +135,30 @@ describe('normalizeAppData', () => {
       expect(data.runs).toEqual(createInitialData().runs)
     })
 
-    it('跑步紀錄本身不是物件（null、數字）時被排除', () => {
-      const data = normalizeAppData({ runs: [null, 42, valid] } as unknown as Parameters<typeof normalizeAppData>[0])
-      expect(data.runs.map((run) => run.id)).toEqual(['valid'])
+    it('normalizeAppData（不含報告）與 normalizeAppDataWithReport 的資料一致', () => {
+      const raw = { runs: [{ ...valid, distance: '3' }, { ...valid, id: 'bad', distance: -1 }] } as unknown as Parameters<typeof normalizeAppData>[0]
+      expect(normalizeAppData(raw)).toEqual(normalizeAppDataWithReport(raw).data)
+    })
+  })
+
+  describe('formatPace — AC-08-1 / AC-10-1 配速＝顯示時間 ÷ 顯示距離（四捨五入到秒）', () => {
+    it.each([
+      [1, 300, '5\'00"'],
+      [1.0008, 300, '5\'00"'], // 顯示為 1.00 km
+      [1.0008, 360, '6\'00"'],
+      [5, 1801, '6\'00"'], // 360.2 秒 → 6'00"
+      [5, 1803, '6\'01"'], // 360.6 秒 → 6'01"
+      [3, 1200, '6\'40"'],
+    ])('%s km / %s 秒 → %s', (km, seconds, expected) => {
+      expect(formatPace(km, seconds)).toBe(expected)
     })
 
-    it('distance 為 0 是合法邊界值（例如沒有 GPS 只計時），應保留', () => {
-      const data = normalizeAppData({ runs: [makeRun({ id: 'zero', distance: 0, duration: 60 })] })
-      expect(data.runs.map((run) => run.id)).toEqual(['zero'])
+    it.each([
+      [0, 60],
+      [0.004, 60], // 顯示為 0.00 km
+      [-1, 60],
+    ])('顯示距離為 0 或負數（%s km）時為「--」', (km, seconds) => {
+      expect(formatPace(km, seconds)).toBe('--')
     })
   })
 

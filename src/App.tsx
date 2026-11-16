@@ -3,10 +3,11 @@ import {
   Activity, ArrowDownRight, ArrowRight, ArrowUpRight, Award, BarChart3, CalendarDays,
   Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Compass, Flame, Footprints,
   Heart, MapPin, Menu, MessageCircle, MoreHorizontal, Pause, Play, Plus, Route, Send,
-  Share2, ShieldCheck, Sparkles, Target, Trophy, UserRound, Users, X,
+  Share2, ShieldCheck, Sparkles, Target, Trophy, UserRound, Users, X, Download,
 } from 'lucide-react'
-import { createInitialData, normalizeAppData, weeklyDistance, type AppData, type FeedPost, type RunRecord, type TabId } from './data'
-import { firebaseEnabled, loadCloudData, saveCloudData } from './firebase'
+import { appendLocalBackup, buildBackupExport, readLocalBackups, type BackupEntry } from './backup'
+import { createInitialData, formatPace, normalizeAppData, normalizeAppDataWithReport, weeklyDistance, type AppData, type FeedPost, type RunIssue, type RunRecord, type TabId } from './data'
+import { backupCloudData, firebaseEnabled, loadCloudData, saveCloudData } from './firebase'
 import './App.css'
 
 const navigation: { id: TabId; label: string; icon: typeof Activity }[] = [
@@ -23,13 +24,7 @@ const today = new Date()
 const formatDate = (date: Date) => new Intl.DateTimeFormat('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' }).format(date)
 const formatDistance = (km: number) => `${km.toFixed(2)} km`
 const formatDuration = (seconds: number) => `${Math.floor(seconds / 3600).toString().padStart(2, '0')}:${Math.floor(seconds / 60 % 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
-// 配速以「畫面／紀錄上顯示的距離（0.01 km）」計算，確保距離、時間、配速三者一致（AC-08-1、AC-10-1）。
-const paceFor = (km: number, seconds: number) => {
-  const shownKm = Math.round(km * 100) / 100
-  if (shownKm <= 0) return '--'
-  const secondsPerKm = Math.round(seconds / shownKm)
-  return `${Math.floor(secondsPerKm / 60)}'${(secondsPerKm % 60).toString().padStart(2, '0')}"`
-}
+const paceFor = formatPace
 const haversine = (a: [number, number], b: [number, number]) => {
   const radians = (value: number) => value * Math.PI / 180
   const dLat = radians(b[0] - a[0])
@@ -38,17 +33,22 @@ const haversine = (a: [number, number], b: [number, number]) => {
   return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h))
 }
 
+/** 讀取本機資料並回報需要修復／排除的紀錄；資料損毀時整份原文列為「已排除」，交給備份保存（AC-10-5、AC-10-13）。 */
+function loadLocalData(): { data: AppData; issues: RunIssue[] } {
+  const saved = localStorage.getItem('runnn-data')
+  if (saved === null) return { data: createInitialData(), issues: [] }
+  try {
+    return normalizeAppDataWithReport(JSON.parse(saved) as Partial<AppData>)
+  } catch (error) {
+    console.warn('本機資料讀取失敗，已改用預設資料（原文已保存到備份區）', error)
+    return { data: createInitialData(), issues: [{ status: 'rejected', original: saved, problems: ['本機資料不是合法 JSON，無法修復'] }] }
+  }
+}
+
 function App() {
-  const [data, setData] = useState<AppData>(() => {
-    try {
-      const saved = localStorage.getItem('runnn-data')
-      return saved ? normalizeAppData(JSON.parse(saved) as Partial<AppData>) : createInitialData()
-    } catch (error) {
-      // AC-10-5：資料損毀時改用預設資料，但不可靜默吞掉錯誤。
-      console.warn('本機資料讀取失敗，已改用預設資料', error)
-      return createInitialData()
-    }
-  })
+  const [initialLoad] = useState(loadLocalData)
+  const [data, setData] = useState<AppData>(initialLoad.data)
+  const latestData = useRef(data)
   const [tab, setTab] = useState<TabId>('overview')
   const [menuOpen, setMenuOpen] = useState(false)
   const [elapsed, setElapsed] = useState(0)
@@ -74,18 +74,58 @@ function App() {
   const gpsWatch = useRef<number | null>(null)
   const previousPosition = useRef<[number, number] | null>(null)
 
+  // AC-10-13：必須宣告在「寫回 runnn-data」的 effect 之前 —— React 依宣告順序執行 effect，
+  // 確保原始內容先進備份區，修正後的資料才覆寫本機資料。
   useEffect(() => {
+    appendLocalBackup('local', initialLoad.issues)
+  }, [initialLoad])
+
+  useEffect(() => {
+    latestData.current = data
     localStorage.setItem('runnn-data', JSON.stringify(data))
   }, [data])
 
   useEffect(() => {
     if (!firebaseEnabled) return
     let active = true
-    loadCloudData().then((cloudData) => {
+    loadCloudData().then(async (cloudData) => {
       if (!active) return
-      if (cloudData) setData((current) => normalizeAppData({ ...current, ...cloudData }))
+      if (!cloudData) {
+        setCloudReady(true)
+        setSyncMessage('已連線 Firebase')
+        return
+      }
+      const { issues } = normalizeAppDataWithReport(cloudData)
+      const merged = () => normalizeAppData({ ...latestData.current, ...cloudData })
+      if (issues.length === 0) {
+        setData(merged())
+        setCloudReady(true)
+        setSyncMessage('已連線 Firebase')
+        return
+      }
+      // AC-10-14：雲端資料有異常 → 先備份（本機＋雲端 backups collection），成功後才把修正後的資料寫回雲端。
+      const entry: BackupEntry = appendLocalBackup('cloud', issues)
+        ?? { id: crypto.randomUUID(), createdAt: new Date().toISOString(), source: 'cloud', issues }
+      try {
+        await backupCloudData(entry)
+      } catch (error) {
+        // AC-10-15：沒有雲端備份就不覆寫雲端原始資料；本機照常使用。
+        console.error('Firebase 備份失敗', error)
+        if (active) {
+          setData(merged())
+          setSyncMessage('雲端備份失敗，已暫停雲端同步')
+        }
+        return
+      }
+      if (!active) return
+      const repaired = merged()
+      setData(repaired)
       setCloudReady(true)
       setSyncMessage('已連線 Firebase')
+      await saveCloudData(repaired).then(() => { if (active) setSyncMessage('已同步 Firebase') }).catch((error: unknown) => {
+        console.error('Firebase 儲存失敗', error)
+        if (active) setSyncMessage('Firebase 同步失敗，資料仍保存在本機')
+      })
     }).catch((error: unknown) => {
       console.error('Firebase 載入失敗', error)
       if (active) {
@@ -238,6 +278,21 @@ function App() {
     }
   }
 
+  const exportBackups = () => {
+    const backups = readLocalBackups()
+    if (backups.length === 0) {
+      window.alert('目前沒有任何資料備份。')
+      return
+    }
+    const file = buildBackupExport(backups)
+    const url = URL.createObjectURL(new Blob([file.content], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = file.filename
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
   const addJournal = (runId: string) => {
     const runs = data.runs.map((run) => run.id === runId ? { ...run, ...journalDraft } : run)
     saveData({ ...data, runs })
@@ -367,7 +422,7 @@ function App() {
           {tab === 'history' && <HistoryPage runs={runsByDate}selectedRun={selectedRun} onSelect={setSelectedRun} onJournal={(run) => { setJournalRun(run.id); setJournalDraft({ mood: run.mood || '充滿活力', note: run.note || '' }) }} onDelete={(id) => { saveData({ ...data, runs: data.runs.filter((run) => run.id !== id) }); setSelectedRun(null) }} onVisibility={(id, visibility) => saveData({ ...data, runs: data.runs.map((run) => run.id === id ? { ...run, visibility } : run) })} onShare={shareRun} />}
           {tab === 'community' && <CommunityPage data={data} updatePost={updatePost} commentDraft={commentDraft} setCommentDraft={setCommentDraft} onComment={(post, text) => { updatePost(post.id, { comments: [...post.comments, { author: data.profile.name, text }] }); setCommentDraft({ ...commentDraft, [post.id]: '' }) }} onNewChallenge={() => setNewChallenge(true)} onJoin={(id) => saveData({ ...data, challenges: data.challenges.map((challenge) => challenge.id === id ? { ...challenge, joined: !challenge.joined } : challenge) })} onRequestFriend={(name) => saveData({ ...data, outgoingRequests: [...data.outgoingRequests, name] })} onAcceptFriend={(name) => saveData({ ...data, incomingRequests: data.incomingRequests.filter((friend) => friend !== name), friends: data.friends.includes(name) ? data.friends : [...data.friends, name] })} />}
           {tab === 'stats' && <StatsPage runs={data.runs} year={year} setYear={setYear} onShare={shareYear} totalDistance={totalDistance} />}
-          {tab === 'profile' && <ProfilePage data={data} onSave={saveData} totalDistance={totalDistance} totalDuration={totalDuration} />}
+          {tab === 'profile' && <ProfilePage data={data} onSave={saveData} onExportBackups={exportBackups} totalDistance={totalDistance} totalDuration={totalDuration} />}
         </div>
       </main>
 
@@ -499,7 +554,7 @@ function DistanceChart({ data, label }: { data: { label: string; distance: numbe
   </svg>
 }
 
-function ProfilePage({ data, onSave, totalDistance, totalDuration }: { data: AppData; onSave: (data: AppData) => void; totalDistance: number; totalDuration: number }) {
+function ProfilePage({ data, onSave, onExportBackups, totalDistance, totalDuration }: { data: AppData; onSave: (data: AppData) => void; onExportBackups: () => void; totalDistance: number; totalDuration: number }) {
   const [name, setName] = useState(data.profile.name)
   const [bio, setBio] = useState(data.profile.bio)
   const [saved, setSaved] = useState(false)
@@ -509,7 +564,7 @@ function ProfilePage({ data, onSave, totalDistance, totalDuration }: { data: App
     setSaved(true)
     window.setTimeout(() => setSaved(false), 2400)
   }
-  return <><div className="page-intro"><div><p className="eyebrow">YOUR RUNNING IDENTITY</p><h1>跑出屬於自己的樣子。</h1><p className="welcome-sub">管理個人資料，記錄每一步的成長。</p></div></div><div className="profile-layout"><section className="panel profile-card"><div className="profile-cover"><span className="cover-orbit orbit-a" /><span className="cover-orbit orbit-b" /></div><div className="profile-card-body"><span className="avatar avatar-profile">{data.profile.avatar}</span><h2>{data.profile.name}</h2><p>{data.profile.bio || '每一步，都在成為更好的自己。'}</p><span className="member-label"><Sparkles size={13} />探索者 · Lv. 4</span><div className="profile-stats"><div><strong>{totalDistance.toFixed(1)}<small>km</small></strong><span>累積距離</span></div><div><strong>{data.runs.length}</strong><span>跑步次數</span></div><div><strong>{Math.floor(totalDuration / 3600)}<small>h</small></strong><span>運動時間</span></div></div></div></section><section className="panel profile-edit-panel"><div className="panel-heading"><div><p className="section-kicker">PERSONAL DETAILS</p><h2>編輯個人資料</h2></div></div><form className="profile-form" onSubmit={saveProfile}><label>暱稱<input value={name} onChange={(event) => setName(event.target.value)} maxLength={24} /></label><label>個人簡介<textarea rows={4} placeholder="分享你和跑步的故事⋯⋯" value={bio} onChange={(event) => setBio(event.target.value)} maxLength={120} /></label><div className="avatar-picker"><span>個人頭像</span>{['跑', '小', 'R', '🌱'].map((avatar) => <button type="button" className={data.profile.avatar === avatar ? 'selected' : ''} key={avatar} onClick={() => onSave({ ...data, profile: { ...data.profile, avatar } })}>{avatar}</button>)}</div><button className="button button-dark">{saved ? <Check size={16} /> : null}{saved ? '已儲存' : '儲存變更'}</button></form></section></div></>
+  return <><div className="page-intro"><div><p className="eyebrow">YOUR RUNNING IDENTITY</p><h1>跑出屬於自己的樣子。</h1><p className="welcome-sub">管理個人資料，記錄每一步的成長。</p></div></div><div className="profile-layout"><section className="panel profile-card"><div className="profile-cover"><span className="cover-orbit orbit-a" /><span className="cover-orbit orbit-b" /></div><div className="profile-card-body"><span className="avatar avatar-profile">{data.profile.avatar}</span><h2>{data.profile.name}</h2><p>{data.profile.bio || '每一步，都在成為更好的自己。'}</p><span className="member-label"><Sparkles size={13} />探索者 · Lv. 4</span><div className="profile-stats"><div><strong>{totalDistance.toFixed(1)}<small>km</small></strong><span>累積距離</span></div><div><strong>{data.runs.length}</strong><span>跑步次數</span></div><div><strong>{Math.floor(totalDuration / 3600)}<small>h</small></strong><span>運動時間</span></div></div></div></section><section className="panel profile-edit-panel"><div className="panel-heading"><div><p className="section-kicker">PERSONAL DETAILS</p><h2>編輯個人資料</h2></div></div><form className="profile-form" onSubmit={saveProfile}><label>暱稱<input value={name} onChange={(event) => setName(event.target.value)} maxLength={24} /></label><label>個人簡介<textarea rows={4} placeholder="分享你和跑步的故事⋯⋯" value={bio} onChange={(event) => setBio(event.target.value)} maxLength={120} /></label><div className="avatar-picker"><span>個人頭像</span>{['跑', '小', 'R', '🌱'].map((avatar) => <button type="button" className={data.profile.avatar === avatar ? 'selected' : ''} key={avatar} onClick={() => onSave({ ...data, profile: { ...data.profile, avatar } })}>{avatar}</button>)}</div><button className="button button-dark">{saved ? <Check size={16} /> : null}{saved ? '已儲存' : '儲存變更'}</button></form><button type="button" className="text-button" onClick={onExportBackups}><Download size={15} />匯出資料備份</button></section></div></>
 }
 
 function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
