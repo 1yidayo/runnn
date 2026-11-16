@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 // 完整資料流（本機模式）：瀏覽器 UI 操作 → 真實 GPS API（Playwright 模擬定位）→ 寫入 localStorage → 重新整理後讀回。
 // 驗收條件見 docs/acceptance-criteria.md。
 
-type StoredRun = { id: string; distance: number; duration: number; pace: string; route: [number, number][]; mood: string; note: string; visibility: string }
+type StoredRun = { id: string; distance: number; duration: number; pace: string; route: { lat: number; lng: number }[]; mood: string; note: string; visibility: string }
 type StoredData = { runs: StoredRun[]; feed: { id: string }[] }
 
 const readStorage = (page: Page) =>
@@ -60,7 +60,7 @@ test('AC-08-1 / AC-10-1 / AC-10-4: GPS 跑步完成後寫入資料，重新整�
     distance: 1,
     duration: 300,
     pace: '5\'00"',
-    route: [[25.0, 121.5], [25.009, 121.5]],
+    route: [{ lat: 25.0, lng: 121.5 }, { lat: 25.009, lng: 121.5 }],
     mood: '',
     note: '',
     visibility: 'friends',
@@ -143,4 +143,22 @@ test('AC-10-13 / AC-10-6 / AC-10-12 / AC-10-16: 舊紀錄先備份、可修復�
   expect(file.suggestedFilename()).toMatch(/^runnn-backup-\d{8}-\d{4}\.json$/)
   const content = JSON.parse(await (await file.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString('utf8')))
   expect(content.backups).toEqual(backups)
+})
+
+test('AC-10-19 / AC-10-13: 舊的巢狀陣列路線先進備份區，再轉成 [{ lat, lng }]；重新整理不重複備份', async ({ page }) => {
+  const legacyRun = { id: 'legacy-route', date: '2026-11-08T08:00:00.000Z', distance: 1, duration: 300, pace: '5\'00"', route: [[25.0, 121.5], [25.009, 121.5]], mood: '', note: '', visibility: 'friends' }
+  await page.evaluate((raw) => localStorage.setItem('runnn-data', JSON.stringify(raw)), { runs: [legacyRun] })
+  await page.reload()
+
+  const readBackups = () => page.evaluate(() => JSON.parse(localStorage.getItem('runnn-backups') ?? '[]') as { source: string; issues: { status: string; original: unknown }[] }[])
+  const backups = await readBackups()
+  expect(backups).toHaveLength(1)
+  expect(backups[0].source).toBe('local')
+  expect(backups[0].issues.map((issue) => [issue.status, issue.original])).toEqual([['repaired', legacyRun]])
+  expect((await readStorage(page))?.runs[0]).toMatchObject({ id: 'legacy-route', route: [{ lat: 25.0, lng: 121.5 }, { lat: 25.009, lng: 121.5 }] })
+
+  await page.reload()
+  expect(await readBackups()).toHaveLength(1)
+  await nav(page, '跑步紀錄').click()
+  await expect(page.locator('.history-row').first()).toContainText('1.00 km')
 })

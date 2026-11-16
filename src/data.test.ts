@@ -59,7 +59,8 @@ describe('normalizeAppData', () => {
       ['pace 缺漏', { pace: undefined }, { pace: '6\'00"' }],
       ['pace 不是字串', { pace: 360 }, { pace: '6\'00"' }],
       ['route 不是陣列', { route: 'oops' }, { route: [] }],
-      ['route 內含非座標的元素（保留合法座標點）', { route: [[25, 121.5], 'x', [25.1], [25.2, 121.6]] }, { route: [[25, 121.5], [25.2, 121.6]] }],
+      ['route 內含非座標的元素（保留合法座標點）', { route: [{ lat: 25, lng: 121.5 }, 'x', { lat: 25.1 }, null, { lat: '25', lng: 121 }, { lat: 25.2, lng: 121.6 }] }, { route: [{ lat: 25, lng: 121.5 }, { lat: 25.2, lng: 121.6 }] }],
+      ['route 座標點有多餘欄位（只保留 lat、lng）', { route: [{ lat: 25, lng: 121.5, alt: 10 }] }, { route: [{ lat: 25, lng: 121.5 }] }],
       ['mood 不是字串', { mood: 3 }, { mood: '' }],
       ['note 不是字串', { note: { text: 'x' } }, { note: '' }],
       ['visibility 為無效值', { visibility: 'everyone' }, { visibility: 'friends' }],
@@ -97,6 +98,69 @@ describe('normalizeAppData', () => {
       const { data, issues } = normalize(makeRun({ id: 'zero', distance: 0, duration: 60, pace: '--' }))
       expect(data.runs.map((run) => run.id)).toEqual(['zero'])
       expect(issues).toEqual([])
+    })
+  })
+
+  describe('AC-10-19: 舊的巢狀陣列路線 [lat, lng] → 轉換成 [{ lat, lng }]，並回報為 repaired（交給備份）', () => {
+    const base = () => makeRun({ id: 'r1', date: '2026-11-09T08:00:00.000Z', distance: 1, duration: 300, pace: '5\'00"' })
+    const normalize = (run: unknown) => normalizeAppDataWithReport({ runs: [run] } as unknown as Parameters<typeof normalizeAppData>[0])
+
+    it('全部是舊格式：逐點轉換，順序與數值完全不變', () => {
+      const original = { ...base(), route: [[25.0, 121.5], [25.009, 121.5], [-33.8688, 151.2093]] }
+      const { data, issues } = normalize(original)
+
+      expect(data.runs[0]).toEqual({ ...base(), route: [{ lat: 25.0, lng: 121.5 }, { lat: 25.009, lng: 121.5 }, { lat: -33.8688, lng: 151.2093 }] })
+      expect(issues).toEqual([{
+        status: 'repaired',
+        original,
+        problems: ['route 為舊的巢狀陣列格式 [lat, lng]（3 個點），已轉換成 [{ lat, lng }]'],
+      }])
+    })
+
+    it('回報的 original 是轉換前的原始內容（備份存的是舊格式，不是轉換後的）', () => {
+      const original = { ...base(), route: [[25.0, 121.5]] }
+      const { issues } = normalize(original)
+      expect((issues[0].original as { route: unknown }).route).toEqual([[25.0, 121.5]])
+    })
+
+    it('新舊格式混在一起：都保留並轉成新格式，只計算舊格式的點數', () => {
+      const { data, issues } = normalize({ ...base(), route: [{ lat: 25, lng: 121.5 }, [25.1, 121.6], { lat: 25.2, lng: 121.7 }] })
+      expect(data.runs[0].route).toEqual([{ lat: 25, lng: 121.5 }, { lat: 25.1, lng: 121.6 }, { lat: 25.2, lng: 121.7 }])
+      expect(issues[0].problems).toEqual(['route 為舊的巢狀陣列格式 [lat, lng]（1 個點），已轉換成 [{ lat, lng }]'])
+    })
+
+    it.each([
+      ['少一個值', [25.1]],
+      ['多一個值', [25.1, 121.6, 10]],
+      ['字串', ['25.1', '121.6']],
+      ['NaN', [Number.NaN, 121.6]],
+      ['Infinity', [25.1, Number.POSITIVE_INFINITY]],
+      ['空陣列', []],
+    ])('舊格式但%s：移除該點，其他點照常轉換', (_label, bad) => {
+      const { data, issues } = normalize({ ...base(), route: [[25, 121.5], bad] })
+      expect(data.runs[0].route).toEqual([{ lat: 25, lng: 121.5 }])
+      expect(issues[0].problems).toEqual([
+        'route 為舊的巢狀陣列格式 [lat, lng]（1 個點），已轉換成 [{ lat, lng }]',
+        'route 內含非座標的元素，已移除這些元素',
+      ])
+    })
+
+    it('邊界座標（0、±90、±180）照常轉換', () => {
+      const { data } = normalize({ ...base(), route: [[0, 0], [90, 180], [-90, -180]] })
+      expect(data.runs[0].route).toEqual([{ lat: 0, lng: 0 }, { lat: 90, lng: 180 }, { lat: -90, lng: -180 }])
+    })
+
+    it('已經是新格式：不回報、不觸發備份', () => {
+      expect(normalize({ ...base(), route: [{ lat: 25, lng: 121.5 }] }).issues).toEqual([])
+    })
+
+    it('轉換後的資料不含任何巢狀陣列（Firestore 寫得進去）', () => {
+      const { data } = normalize({ ...base(), route: [[25, 121.5], [25.1, 121.6]] })
+      const hasNestedArray = (value: unknown, insideArray = false): boolean =>
+        Array.isArray(value)
+          ? insideArray || value.some((item) => hasNestedArray(item, true))
+          : typeof value === 'object' && value !== null && Object.values(value).some((item) => hasNestedArray(item, false))
+      expect(hasNestedArray(data)).toBe(false)
     })
   })
 

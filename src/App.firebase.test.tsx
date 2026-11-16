@@ -160,3 +160,56 @@ describe('US-10 雲端資料異常時：先備份到 backups collection，再允
     expect(status()).toHaveTextContent('雲端備份失敗，已暫停雲端同步')
   })
 })
+
+describe('AC-10-19 舊的巢狀陣列路線：先備份，再轉換成 [{ lat, lng }]，之後雲端同步正常', () => {
+  const legacyRun = () => ({ ...makeRun({ id: 'legacy', distance: 1, duration: 300, pace: '5\'00"' }), route: [[25.0, 121.5], [25.009, 121.5]] })
+  const converted = [{ lat: 25.0, lng: 121.5 }, { lat: 25.009, lng: 121.5 }]
+
+  it('本機有舊格式 → 原始內容先進本機備份，本機資料轉成新格式；之後的修改以新格式同步上雲且成功', async () => {
+    const original = legacyRun()
+    localStorage.setItem('runnn-data', JSON.stringify({ runs: [original] }))
+    cloud.loadCloudData.mockResolvedValue(null)
+    cloud.saveCloudData.mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    render(<App />)
+    await waitFor(() => expect(status()).toHaveTextContent('已連線 Firebase'))
+
+    const backups = JSON.parse(localStorage.getItem('runnn-backups') ?? '[]') as { source: string; issues: { status: string; original: unknown }[] }[]
+    expect(backups).toHaveLength(1)
+    expect(backups[0].source).toBe('local')
+    expect(backups[0].issues.map(({ status: s, original: o }) => [s, o])).toEqual([['repaired', original]])
+    expect(stored().runs[0].route).toEqual(converted)
+
+    await user.click(nav('個人檔案'))
+    await user.click(screen.getByRole('button', { name: '🌱' }))
+
+    await waitFor(() => expect(status()).toHaveTextContent('已同步 Firebase'))
+    expect(cloud.saveCloudData.mock.calls[0][0].runs[0].route).toEqual(converted)
+  })
+
+  it('雲端有舊格式 → 先寫入雲端備份（原始內容），成功後才把新格式寫回雲端', async () => {
+    seed({ runs: [] })
+    const original = legacyRun()
+    cloud.loadCloudData.mockResolvedValue({ runs: [original] } as unknown as Awaited<ReturnType<typeof FirebaseModule.loadCloudData>>)
+    cloud.backupCloudData.mockResolvedValue(undefined)
+    cloud.saveCloudData.mockResolvedValue(undefined)
+    render(<App />)
+
+    await waitFor(() => expect(status()).toHaveTextContent('已同步 Firebase'))
+    expect(cloud.backupCloudData.mock.calls[0][0].issues.map((issue) => [issue.status, issue.original])).toEqual([['repaired', original]])
+    expect(cloud.backupCloudData.mock.invocationCallOrder[0]).toBeLessThan(cloud.saveCloudData.mock.invocationCallOrder[0])
+    expect(cloud.saveCloudData.mock.calls[0][0].runs[0].route).toEqual(converted)
+  })
+
+  it('雲端有舊格式但雲端備份失敗 → 不轉換寫回雲端（AC-10-15），本機仍以新格式使用', async () => {
+    seed({ runs: [] })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    cloud.loadCloudData.mockResolvedValue({ runs: [legacyRun()] } as unknown as Awaited<ReturnType<typeof FirebaseModule.loadCloudData>>)
+    cloud.backupCloudData.mockRejectedValue(new Error('unavailable'))
+    render(<App />)
+
+    await waitFor(() => expect(status()).toHaveTextContent('雲端備份失敗，已暫停雲端同步'))
+    expect(cloud.saveCloudData).not.toHaveBeenCalled()
+    expect(stored().runs[0].route).toEqual(converted)
+  })
+})

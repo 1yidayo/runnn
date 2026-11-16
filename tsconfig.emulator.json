@@ -1,0 +1,23 @@
+{
+  // 對 Emulator 跑「真正的 src 程式碼」的測試（tests/*.emulator.test.ts）：
+  // 會 import src/（含 Vite 的 import.meta.env），所以用與 src 相同的 bundler 解析，再加上 Node 型別。
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.emulator.tsbuildinfo",
+    "target": "es2023",
+    "lib": ["ES2023", "DOM"],
+    "module": "esnext",
+    "types": ["node", "vite/client"],
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "erasableSyntaxOnly": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["tests/**/*.emulator.test.ts", "src/**/*.ts"],
+  "exclude": ["src/**/*.test.ts", "src/test"]
+}

@@ -612,7 +612,7 @@ describe('US-08 即時定位紀錄 / US-09 暫停與繼續 / US-10 儲存跑步�
       distance: 1,
       duration: 300,
       pace: '5\'00"',
-      route: [[25.0, 121.5], [25.009, 121.5]],
+      route: [{ lat: 25.0, lng: 121.5 }, { lat: 25.009, lng: 121.5 }],
     })
     expect(data.runs[1].id).toBe('old-run')
     expect(screen.getByRole('heading', { name: /跑步紀錄/ })).toBeInTheDocument()

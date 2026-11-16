@@ -1,11 +1,16 @@
 export type TabId = 'overview' | 'run' | 'training' | 'history' | 'community' | 'stats' | 'profile'
+/**
+ * 路線上的一個 GPS 點。以物件保存：Firestore 不支援「陣列裡的陣列」，
+ * 舊版的 [lat, lng] 巢狀陣列格式會讓整份資料寫不進雲端（AC-10-18）。讀到舊格式時自動轉換（AC-10-19）。
+ */
+export type RoutePoint = { lat: number; lng: number }
 export type RunRecord = {
   id: string
   date: string
   distance: number
   duration: number
   pace: string
-  route: [number, number][]
+  route: RoutePoint[]
   mood: string
   note: string
   visibility: 'friends' | 'public' | 'private'
@@ -127,8 +132,23 @@ function readDate(value: unknown, problems: string[]): string | null {
   return null
 }
 
-const isCoordinate = (point: unknown): point is [number, number] =>
-  Array.isArray(point) && point.length === 2 && point.every((value) => typeof value === 'number' && Number.isFinite(value))
+const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+/**
+ * 讀一個路線點。新格式 { lat, lng } 直接使用；舊格式 [lat, lng] 轉成新格式並標記 legacy（AC-10-19）；
+ * 新格式多出的欄位會被移除並標記 trimmed（原始內容會進備份）。其他形狀回傳 null（AC-10-6：移除非座標元素）。
+ */
+function readRoutePoint(point: unknown): { point: RoutePoint; legacy: boolean; trimmed: boolean } | null {
+  if (Array.isArray(point)) {
+    const [lat, lng] = point as unknown[]
+    return point.length === 2 && isFiniteNumber(lat) && isFiniteNumber(lng) ? { point: { lat, lng }, legacy: true, trimmed: false } : null
+  }
+  if (typeof point === 'object' && point !== null) {
+    const { lat, lng, ...rest } = point as Record<string, unknown>
+    return isFiniteNumber(lat) && isFiniteNumber(lng) ? { point: { lat, lng }, legacy: false, trimmed: Object.keys(rest).length > 0 } : null
+  }
+  return null
+}
 
 /**
  * 保存的資料來自 localStorage / Firestore，不可信任。
@@ -174,10 +194,22 @@ function normalizeRun(run: unknown): { run: RunRecord | null; issue: RunIssue | 
     repairs.push('pace 缺漏或不是字串，已依距離與時間重新計算')
   }
 
-  let route: RunRecord['route'] = []
+  const route: RunRecord['route'] = []
   if (Array.isArray(candidate.route)) {
-    route = candidate.route.filter(isCoordinate)
-    if (route.length !== candidate.route.length) repairs.push('route 內含非座標的元素，已移除這些元素')
+    let legacy = 0
+    let invalid = 0
+    let trimmed = 0
+    for (const raw of candidate.route as unknown[]) {
+      const read = readRoutePoint(raw)
+      if (!read) { invalid += 1; continue }
+      route.push(read.point)
+      if (read.legacy) legacy += 1
+      if (read.trimmed) trimmed += 1
+    }
+    // 舊格式轉換也算「修復」：回報後由呼叫端先備份原始內容，才覆寫成新格式（AC-10-13、AC-10-14、AC-10-19）。
+    if (legacy) repairs.push(`route 為舊的巢狀陣列格式 [lat, lng]（${legacy} 個點），已轉換成 [{ lat, lng }]`)
+    if (trimmed) repairs.push(`route 座標點含 lat、lng 以外的欄位（${trimmed} 個點），已只保留 lat、lng`)
+    if (invalid) repairs.push('route 內含非座標的元素，已移除這些元素')
   } else if (candidate.route !== undefined) {
     repairs.push('route 不是陣列，已改為空路線')
   }

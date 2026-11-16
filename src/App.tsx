@@ -6,7 +6,7 @@ import {
   Share2, ShieldCheck, Sparkles, Target, Trophy, UserRound, Users, X, Download,
 } from 'lucide-react'
 import { appendLocalBackup, buildBackupExport, readLocalBackups, type BackupEntry } from './backup'
-import { createInitialData, formatPace, normalizeAppData, normalizeAppDataWithReport, weeklyDistance, type AppData, type FeedPost, type RunIssue, type RunRecord, type TabId } from './data'
+import { createInitialData, formatPace, normalizeAppData, normalizeAppDataWithReport, weeklyDistance, type AppData, type FeedPost, type RoutePoint, type RunIssue, type RunRecord, type TabId } from './data'
 import { backupCloudData, firebaseEnabled, loadCloudData, saveCloudData } from './firebase'
 import './App.css'
 
@@ -25,11 +25,11 @@ const formatDate = (date: Date) => new Intl.DateTimeFormat('zh-TW', { month: 'lo
 const formatDistance = (km: number) => `${km.toFixed(2)} km`
 const formatDuration = (seconds: number) => `${Math.floor(seconds / 3600).toString().padStart(2, '0')}:${Math.floor(seconds / 60 % 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
 const paceFor = formatPace
-const haversine = (a: [number, number], b: [number, number]) => {
+const haversine = (a: RoutePoint, b: RoutePoint) => {
   const radians = (value: number) => value * Math.PI / 180
-  const dLat = radians(b[0] - a[0])
-  const dLon = radians(b[1] - a[1])
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(radians(a[0])) * Math.cos(radians(b[0])) * Math.sin(dLon / 2) ** 2
+  const dLat = radians(b.lat - a.lat)
+  const dLon = radians(b.lng - a.lng)
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(radians(a.lat)) * Math.cos(radians(b.lat)) * Math.sin(dLon / 2) ** 2
   return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h))
 }
 
@@ -53,7 +53,7 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [distance, setDistance] = useState(0)
-  const [routePoints, setRoutePoints] = useState<[number, number][]>([])
+  const [routePoints, setRoutePoints] = useState<RoutePoint[]>([])
   const [runState, setRunState] = useState<'idle' | 'running' | 'paused'>('idle')
   const [syncMessage, setSyncMessage] = useState('')
   const [cloudReady, setCloudReady] = useState(!firebaseEnabled)
@@ -72,7 +72,7 @@ function App() {
   const [runNotice, setRunNotice] = useState('')
   const timer = useRef<number | null>(null)
   const gpsWatch = useRef<number | null>(null)
-  const previousPosition = useRef<[number, number] | null>(null)
+  const previousPosition = useRef<RoutePoint | null>(null)
 
   // AC-10-13：必須宣告在「寫回 runnn-data」的 effect 之前 —— React 依宣告順序執行 effect，
   // 確保原始內容先進備份區，修正後的資料才覆寫本機資料。
@@ -141,7 +141,8 @@ function App() {
     timer.current = window.setInterval(() => setElapsed((value) => value + 1), 1000)
     if (navigator.geolocation) {
       gpsWatch.current = navigator.geolocation.watchPosition((position) => {
-        const point: [number, number] = [position.coords.latitude, position.coords.longitude]
+        // 路線點一律存成 { lat, lng }：Firestore 不接受巢狀陣列（AC-10-18）。
+        const point: RoutePoint = { lat: position.coords.latitude, lng: position.coords.longitude }
         // 先算出這一步的距離再交給 updater；updater 是延遲執行的，
         // 若在 updater 內讀 previousPosition.current，會讀到已被下一行覆寫的 point，距離永遠是 0（AC-08-1）。
         const previous = previousPosition.current
@@ -449,14 +450,14 @@ function FeedItem({ post, onLike, compact = false, commentDraft = '', onDraft, o
   return <article className={`feed-item ${compact ? 'feed-compact' : ''}`}><span className={`avatar ${post.avatarColor}`}>{post.avatar}</span><div className="feed-content"><div className="feed-meta"><div><strong>{post.author}</strong><span>{post.time}</span></div><button className="icon-button subtle" aria-label="更多動態選項"><MoreHorizontal size={18} /></button></div><p className="feed-copy">{post.message}</p><div className="feed-run-card"><div className="feed-run-graphic"><span className="route-line" /></div><div className="feed-run-details"><strong>{post.distance} <small>km</small></strong><span>{post.duration} · 配速 {post.pace}</span></div><Route size={16} className="feed-route-symbol" /></div><div className="feed-actions"><button className={post.liked ? 'liked' : ''} onClick={onLike}><Heart size={16} fill={post.liked ? 'currentColor' : 'none'} />{post.likes} 個讚</button><button><MessageCircle size={16} />{post.comments.length} 則留言</button><button className="share-action"><Share2 size={15} />分享</button></div>{!compact && post.comments.map((comment, index) => <div className="comment-row" key={`${post.id}-${index}`}><strong>{comment.author}</strong><span>{comment.text}</span></div>)}{!compact && onComment && onDraft && <form className="comment-form" onSubmit={(event) => { event.preventDefault(); if (commentDraft.trim()) onComment(post, commentDraft.trim()) }}><input aria-label="留言內容" placeholder="寫下鼓勵的話⋯⋯" value={commentDraft} onChange={(event) => onDraft(event.target.value)} /><button aria-label="送出留言"><Send size={16} /></button></form>}</div></article>
 }
 
-function RunPage({ runState, elapsed, distance, gpsMessage, runNotice, routePoints, onStart, onPause, onResume, onFinish }: { runState: 'idle' | 'running' | 'paused'; elapsed: number; distance: number; gpsMessage: string; runNotice: string; routePoints: [number, number][]; onStart: () => void; onPause: () => void; onResume: () => void; onFinish: () => void }) {
-  const latitudes = routePoints.map(([latitude]) => latitude)
-  const longitudes = routePoints.map(([, longitude]) => longitude)
+function RunPage({ runState, elapsed, distance, gpsMessage, runNotice, routePoints, onStart, onPause, onResume, onFinish }: { runState: 'idle' | 'running' | 'paused'; elapsed: number; distance: number; gpsMessage: string; runNotice: string; routePoints: RoutePoint[]; onStart: () => void; onPause: () => void; onResume: () => void; onFinish: () => void }) {
+  const latitudes = routePoints.map((point) => point.lat)
+  const longitudes = routePoints.map((point) => point.lng)
   const minLatitude = Math.min(...latitudes)
   const minLongitude = Math.min(...longitudes)
   const latitudeRange = Math.max(Math.max(...latitudes) - minLatitude, 0.00001)
   const longitudeRange = Math.max(Math.max(...longitudes) - minLongitude, 0.00001)
-  const points = routePoints.length > 1 ? routePoints.map(([latitude, longitude]) => `${20 + (longitude - minLongitude) / longitudeRange * 300},${170 - (latitude - minLatitude) / latitudeRange * 135}`).join(' ') : '30,150 72,128 107,139 151,95 192,106 234,62 269,76 310,34'
+  const points = routePoints.length > 1 ? routePoints.map(({ lat: latitude, lng: longitude }) => `${20 + (longitude - minLongitude) / longitudeRange * 300},${170 - (latitude - minLatitude) / latitudeRange * 135}`).join(' ') : '30,150 72,128 107,139 151,95 192,106 234,62 269,76 310,34'
   return <section className="run-page"><div className="page-intro"><div><p className="eyebrow">YOUR NEXT STEP</p><h1>{runState === 'idle' ? '準備好了嗎？' : runState === 'paused' ? '休息一下也很好。' : '享受每一步。'}</h1><p className="welcome-sub">{runState === 'idle' ? '綁好鞋帶，剩下的交給今天的自己。' : '每一次呼吸，都是向前的證明。'}</p></div><span className={`live-badge ${runState !== 'running' ? 'is-paused' : ''}`}><span />{runState === 'running' ? 'GPS 記錄中' : runState === 'paused' ? '已暫停' : '準備開始'}</span></div><div className="run-layout"><div className="panel run-main-panel"><div className="run-map"><div className="map-street street-one" /><div className="map-street street-two" /><div className="map-street street-three" /><div className="map-street street-four" /><div className="map-label label-park">RIVERSIDE PARK</div><div className="map-label label-road">GREENWAY TRAIL</div><svg viewBox="0 0 340 190" preserveAspectRatio="none" className="map-route"><polyline points={points} fill="none" stroke="#618b57" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" strokeDasharray={routePoints.length < 2 ? '0' : undefined} /></svg><span className="map-pin"><MapPin size={17} fill="#668c5c" /></span><span className="map-compass"><Compass size={17} />N</span><div className="map-credit">路線示意圖</div></div><div className="run-metrics"><div><span>距離</span><strong>{distance.toFixed(2)}<small>km</small></strong></div><div><span>時間</span><strong>{formatDuration(elapsed)}</strong></div><div><span>平均配速</span><strong>{paceFor(distance, elapsed)}<small>/km</small></strong></div></div>{gpsMessage && <div className="inline-notice"><MapPin size={15} />{gpsMessage}</div>}{runNotice && <div className="inline-notice" role="status"><Clock3 size={15} />{runNotice}</div>}<div className="run-controls">{runState === 'idle' ? <button className="button button-dark button-run" onClick={onStart}><Play size={18} fill="currentColor" />開始跑步</button> : <><button className="button button-pause" onClick={runState === 'running' ? onPause : onResume}>{runState === 'running' ? <Pause size={18} /> : <Play size={18} fill="currentColor" />}{runState === 'running' ? '暫停' : '繼續'}</button><button className="button button-finish" onClick={onFinish}><Check size={18} />完成跑步</button></>}</div><p className="run-hint">跑步中可隨時暫停，結束後將自動儲存本次紀錄。</p></div><aside className="run-side"><div className="panel run-plan-card"><span className="section-kicker">TODAY'S WORKOUT</span><h3>輕鬆跑</h3><p>保持可以輕鬆對話的速度，讓身體慢慢暖起來。</p><div className="plan-target"><Target size={17} /><span>目標距離</span><strong>4 km</strong></div><div className="plan-target"><Activity size={17} /><span>目標配速</span><strong>7'00"–7'30"</strong></div></div><div className="panel run-tip"><span className="tip-icon"><Sparkles size={17} /></span><div><strong>今日小提醒</strong><p>跑前記得補充水分，出門前做 5 分鐘動態暖身。</p></div></div></aside></div></section>
 }
 
