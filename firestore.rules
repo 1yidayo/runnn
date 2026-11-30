@@ -4,5 +4,12 @@ service cloud.firestore {
     match /users/{userId}/appData/{documentId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
+
+    // 載入時發現異常紀錄的原始內容備份（AC-10-14）。只有本人能新增與讀取；
+    // 任何人都不能修改或刪除，確保備份不可竄改（AC-10-17）。
+    match /users/{userId}/backups/{backupId} {
+      allow read, create: if request.auth != null && request.auth.uid == userId;
+      allow update, delete: if false;
+    }
   }
 }
