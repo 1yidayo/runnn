@@ -2,7 +2,34 @@
 
 - 基準 commit：`main` @ `9c87d8b`
 - 掃描範圍：`src/`、`e2e/`、`tests/`、`docs/acceptance-criteria.md`、`PR_REVIEW_REPORT.md`、`.oxlintrc.json`、`.github/workflows/ci.yml`、`firestore.rules`
-- 說明：repo 中**沒有** `docs/specs/*.md` 與 `.github/copilot-instructions.md`。規格比對改用 `docs/acceptance-criteria.md`（US-01～US-17 的 GWT 驗收條件），開發規範改用 `.oxlintrc.json` 的禁令（禁止 `any`、`skip`、`only`、註解掉的測試）。
+---
+
+## 事前說明
+
+### 關於 `refactor/run-tracker` 分支（老師確認前完成的原型）
+
+在本報告與老師確認之前，Agent 已在 `refactor/run-tracker` 分支先做了一版「跑步追蹤抽成 `useRunTracker` hook」（對應項目 1）。這只是**原型**，與本次正式重構分開：
+
+- 原型分支從 `main` @ `9c87d8b` 分出，只有 1 個 commit，改了 `src/App.tsx`，新增 `src/useRunTracker.ts` 與 `src/useRunTracker.test.ts`。沒有 push，也沒有合併。
+- **正式重構會在老師確認後，從 `refactor/baseline` 重新進行**，不直接沿用原型分支；原型只作為參考。
+- 原型分支的單元／元件測試是 168 個，比基準線（161 個）多 7 個，全部在 `src/useRunTracker.test.ts`：
+
+| # | 測試 |
+|---|---|
+| 1 | `haversine`：同一點距離為 0 |
+| 2 | `haversine`：緯度差 0.009 度約 1.0008 km（E2E AC-08-1 使用的數值） |
+| 3 | `useRunTracker`：開始後每秒計時，GPS 點累積成路線與距離 |
+| 4 | `useRunTracker`：暫停時停止計時與 GPS；繼續後暫停期間的位移不計入距離 |
+| 5 | `useRunTracker`：AC-10-2 0 秒就完成 → 回傳 null、回到 idle 並顯示提示 |
+| 6 | `useRunTracker`：完成時回傳這一趟的結果，並把狀態歸零 |
+| 7 | `useRunTracker`：瀏覽器不支援定位時仍可計時，並提示 |
+
+### 比對依據
+
+repo 中**沒有** `docs/specs/*.md` 與 `.github/copilot-instructions.md`，因此：
+
+- 規格比對改用 `docs/acceptance-criteria.md`（US-01～US-17 的 GWT 驗收條件）。
+- 開發規範改用 `.oxlintrc.json` 的禁令（禁止 `any`、`skip`、`only`、註解掉的測試）。
 
 ---
 
@@ -71,7 +98,7 @@
 |---|---|---|
 | 1 跑步追蹤抽成 `useRunTracker` | **[本次執行]** | 最符合「God Module」主題，範圍清楚（只搬狀態與副作用，不改畫面），而且有元件測試＋E2E 雙重保護，改壞會立刻被抓到。難度中，不會只挑最簡單的。 |
 | 3 統計計算抽成 `stats.ts` | **[本次執行]** | 代表「跨檔案重複邏輯」這一類，純函式好測、風險低，能直接消除 AC-16／AC-17 數字不一致的隱患。和項目 1 不碰同一段程式，可以分開 commit。 |
-| 2 資料保存／同步 | [暫不處理] | 價值高但風險也最高：牽涉資料遺失（備份順序）和雲端行為，effect 順序很難完整測。建議下一輪先補「備份一定早於覆寫」的測試再動。 |
+| 2 資料保存／同步 | [暫不處理] | 價值高但風險也最高：牽涉資料遺失（備份順序）和雲端行為，effect 順序很難完整測。建議下一輪先補「備份一定早於覆寫」的測試再動。<br>**暫緩期間的風險控管**：這段期間不調整 `App.tsx` 中本機備份、寫回 `runnn-data`、雲端載入這幾個 `useEffect` 的宣告順序；下一輪先補測試鎖住「先備份再覆寫」的行為，再進行重構。 |
 | 4 硬編碼常數 | [暫不處理]（可併入項目 3 順手抽週目標常數） | 抽常數本身太表面；假數字要改成真實計算需要產品負責人決定並先補 AC，不適合在重構中改變畫面行為。 |
 | 5 課表規則 | [暫不處理] | 問題真實但影響範圍只有一頁，留作下一輪練習；本次已有兩項，避免範圍過大。 |
 
@@ -97,7 +124,15 @@
 | 型別檢查＋建置 | `npm run build` | ✅ 成功 | |
 | 單元／元件測試 | `npm test` | ✅ 161 通過／0 失敗（38 秒） | |
 | Firestore 規則測試 | `npm run test:rules` | ✅ 18 通過／0 失敗（33 秒） | |
-| E2E（本機） | `npm run test:e2e` | ⚠️ 6 項無法執行：瀏覽器啟動被 Windows 擋（`spawn UNKNOWN`），環境問題 | |
-| E2E（CI） | GitHub Actions `E2E tests` | ✅ success（[run 46343837013](https://github.com/1yidayo/runnn/actions/runs/46343837013)） | |
+| E2E（本機） | `npm run test:e2e` | ⚠️ 6 項無法執行（環境問題，見下方說明） | |
+| E2E（CI） | GitHub Actions `E2E tests` | ✅ 6 項 success | |
+
+**E2E 基準線說明**
+
+- **以 CI 結果為準**：`main` @ `9c87d8b` push 時觸發的 CI run，4 個 job（Lint & type-check、Unit & component tests、E2E tests、Firestore rules tests）全部 success，2026-11-30 02:56 UTC 完成。
+  - CI run：https://github.com/1yidayo/runnn/actions/runs/46343837013
+  - E2E job：https://github.com/1yidayo/runnn/actions/runs/46343837013/job/141601426274
+  - 截圖建議：打開上面的 CI run 連結，畫面上方會顯示 commit `9c87d8b` 與 4 個綠勾 job；或到 repo 的 Actions 分頁，點 main 分支的「Merge pull request #18」那次執行。
+- **本機失敗原因**：Windows 擋住 Playwright 啟動瀏覽器（`browserType.launch: spawn UNKNOWN`），6 項測試都在啟動瀏覽器這一步就失敗，還沒執行任何測試步驟。這是本機環境問題，**不是程式錯誤**；同一個 commit 在 CI 上 E2E 全數通過。
 
 詳細紀錄見 [baseline-tests.md](baseline-tests.md)。
