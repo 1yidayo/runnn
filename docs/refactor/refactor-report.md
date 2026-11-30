@@ -118,14 +118,21 @@ repo 中**沒有** `docs/specs/*.md` 與 `.github/copilot-instructions.md`，因
 
 ## 6. 重構前後的功能驗證證據
 
-| 驗證項目 | 指令 | 重構前（baseline，`9c87d8b`） | 重構後 |
+| 驗證項目 | 指令 | 重構前（baseline，`9c87d8b`） | 重構後（`refactor/app-god-module` @ `b24e616`） |
 |---|---|---|---|
-| Lint | `npm run lint` | ✅ 0 error | |
-| 型別檢查＋建置 | `npm run build` | ✅ 成功 | |
-| 單元／元件測試 | `npm test` | ✅ 161 通過／0 失敗（38 秒） | |
-| Firestore 規則測試 | `npm run test:rules` | ✅ 18 通過／0 失敗（33 秒） | |
-| E2E（本機） | `npm run test:e2e` | ⚠️ 6 項無法執行（環境問題，見下方說明） | |
-| E2E（CI） | GitHub Actions `E2E tests` | ✅ 6 項 success | |
+| Lint | `npm run lint` | ✅ 0 error | ✅ 0 error |
+| 型別檢查＋建置 | `npm run build` | ✅ 成功 | ✅ 成功 |
+| 單元／元件測試 | `npm test` | ✅ 161 通過／0 失敗（38 秒） | ✅ 168 通過／0 失敗（38 秒）：原有 161 項名稱與結果相同，新增 7 項 `useRunTracker` 測試 |
+| Firestore 規則測試 | `npm run test:rules` | ✅ 18 通過／0 失敗（33 秒） | ✅ 18 通過／0 失敗（22 秒） |
+| E2E（本機，內建瀏覽器） | `npm run test:e2e` | ⚠️ 6 項無法執行（環境問題，見下方說明） | ⚠️ 同左（環境問題） |
+| E2E（本機，改用已安裝的 Google Chrome） | `npx playwright test`（設定只加 `channel: 'chrome'`） | ✅ 6／6 通過 | ✅ 6／6 通過 |
+| E2E（CI） | GitHub Actions `E2E tests` | ✅ 6 項 success | 尚未 push，未執行 |
+| 畫面比對 | 7 個頁面各截一張（假時鐘 2026-11-30 09:00、預設資料） | — | ✅ 7／7 張與重構前逐位元組相同 |
+| `App.tsx` 行數 | `wc -l` | 575 行 | 274 行 |
+
+**重構內容（項目 1，依老師確認範圍）**：跑步追蹤抽成 `src/useRunTracker.ts`；本機／雲端資料載入、備份與同步原樣搬到 `src/usePersistedAppData.ts`（三個 `useEffect` 逐字搬移、順序不變）；6 個頁面拆到 `src/pages/`，共用元件拆到 `src/components/ui.tsx`，格式化函式拆到 `src/format.ts`。未改 Firebase 同步與備份策略、訓練公式、資料格式或驗證機制。
+
+小組決策表（含逐項功能對照）另輸出為 PDF：`小組架構重構決策表_第3組.pdf`。
 
 **E2E 基準線說明**
 
