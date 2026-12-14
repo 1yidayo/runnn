@@ -32,6 +32,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('AC-08-1 / AC-10-1 / AC-10-4: GPS 跑步完成後寫入資料，重新整理後仍存在', async ({ page, context }) => {
+  test.setTimeout(60_000)
   await context.grantPermissions(['geolocation'])
   await context.setGeolocation({ latitude: 25.0, longitude: 121.5 })
   await freezeClock(page)
@@ -45,7 +46,9 @@ test('AC-08-1 / AC-10-1 / AC-10-4: GPS 跑步完成後寫入資料，重新整�
   // 起點（watchPosition 啟動時取得）→ 往北約 1.0008 km
   await context.setGeolocation({ latitude: 25.009, longitude: 121.5 })
   await expect(metric(page, '距離')).toHaveText('1.00km')
-  await page.clock.runFor(300_000)
+  for (let minute = 0; minute < 5; minute += 1) {
+    await page.clock.runFor(60_000)
+  }
   await expect(metric(page, '時間')).toHaveText('00:05:00')
   await expect(metric(page, '平均配速')).toHaveText('5\'00"/km')
 

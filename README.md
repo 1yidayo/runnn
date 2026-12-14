@@ -44,6 +44,8 @@ Firebase mode signs visitors in anonymously and stores each browser user's app d
 - `npm run test:watch` — run unit/component tests in watch mode
 - `npm run test:e2e` — run browser-based end-to-end tests
 - `npm run test:e2e:ui` — open the Playwright test UI
+- `powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1` — run the complete lint, unit, build, emulator, and E2E checklist
+- `.github/skills/runnn-final-check/SKILL.md` — Copilot final-check workflow
 
 ### Testing
 
