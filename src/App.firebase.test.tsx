@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -24,6 +24,30 @@ const nav = (label: string) =>
   within(screen.getByRole('navigation', { name: '主要導覽' })).getByRole('button', { name: new RegExp(`^${label}`) })
 
 describe('US-10 儲存跑步成果（Firebase 模式）', () => {
+  it('AC-10-20: 等待雲端載入後再開放操作，避免覆蓋使用者修改', async () => {
+    const initial = seed()
+    let finishLoading: (data: Awaited<ReturnType<typeof FirebaseModule.loadCloudData>>) => void = () => {}
+    cloud.loadCloudData.mockReturnValue(new Promise((resolve) => { finishLoading = resolve }))
+    cloud.saveCloudData.mockResolvedValue(undefined)
+    const user = userEvent.setup()
+
+    render(<App />)
+
+    expect(screen.getByRole('status')).toHaveTextContent('正在載入雲端資料')
+    expect(screen.queryByRole('navigation', { name: '主要導覽' })).not.toBeInTheDocument()
+    expect(cloud.saveCloudData).not.toHaveBeenCalled()
+
+    await act(async () => finishLoading({ profile: initial.profile }))
+    await waitFor(() => expect(status()).toHaveTextContent('已連線 Firebase'))
+
+    await user.click(nav('個人檔案'))
+    await user.click(screen.getByRole('button', { name: '🌱' }))
+
+    await waitFor(() => expect(status()).toHaveTextContent('已同步 Firebase'))
+    expect(stored().profile.avatar).toBe('🌱')
+    expect(cloud.saveCloudData).toHaveBeenCalledWith(expect.objectContaining({ profile: expect.objectContaining({ avatar: '🌱' }) }))
+  })
+
   it('AC-10-8: 雲端沒有此使用者的文件時沿用本機資料，顯示已連線', async () => {
     seed({ runs: [makeRun({ id: 'local-only', distance: 7 })] })
     vi.spyOn(console, 'error').mockImplementation(() => {})
