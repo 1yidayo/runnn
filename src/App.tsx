@@ -57,6 +57,7 @@ function App() {
   const [runState, setRunState] = useState<'idle' | 'running' | 'paused'>('idle')
   const [syncMessage, setSyncMessage] = useState('')
   const [cloudReady, setCloudReady] = useState(!firebaseEnabled)
+  const [cloudLoading, setCloudLoading] = useState(firebaseEnabled)
   const [trainingGoal, setTrainingGoal] = useState('完成第一場 5K')
   const [trainingLevel, setTrainingLevel] = useState('剛開始跑步')
   const [daysPerWeek, setDaysPerWeek] = useState('3')
@@ -132,6 +133,8 @@ function App() {
         setCloudReady(true)
         setSyncMessage('Firebase 連線失敗，目前使用本機資料')
       }
+    }).finally(() => {
+      if (active) setCloudLoading(false)
     })
     return () => { active = false }
   }, [])
@@ -332,6 +335,18 @@ function App() {
   }
 
   const title = navigation.find((item) => item.id === tab)?.label ?? '總覽'
+
+  // AC-10-20：先完成初次雲端載入及必要的備份，才顯示可操作的頁面，避免舊資料覆蓋新修改。
+  if (cloudLoading) {
+    return (
+      <main className="cloud-loading">
+        <section className="panel" role="status">
+          <h1>正在載入雲端資料</h1>
+          <p>請稍候，資料載入完成後即可開始操作。</p>
+        </section>
+      </main>
+    )
+  }
 
   return (
     <div className="app-shell">
